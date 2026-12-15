@@ -4,6 +4,8 @@
 #include "common.hpp"
 #include "stepwise_colorable.hpp"
 #include "threadpool.hpp"
+#include <iomanip>
+#include <sstream>
 
 namespace spr44_algorithm {
 
@@ -25,7 +27,8 @@ namespace spr44_algorithm {
 
 	ChangeLog logSPR("logSPR",
 		"2026-10-16", "Yujie Wang", "add spr", "minor",
-		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch");
+		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
+		"2026-12-14", "Zuizhi Chen", "support disjoint batch multi-branch SPR moves per pass by Gemini", "minor");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -355,6 +358,8 @@ namespace spr44_algorithm {
 		}
 
 		void RMQ() {
+			lg2.clear();
+			lca.clear();
 			int m = node_euler.size();
 			lg2.push_back(-1);
 			for (int i = 1; i <= m; ++i) {
@@ -400,7 +405,7 @@ namespace spr44_algorithm {
 		}
 
 		vector<tuple<score_t, Tree::Node*, Tree::Node*, bool>> final_ans;
-		template<bool SPR44> vector<tuple<score_t, Tree::Node*, Tree::Node*, bool>> regraft(Tree& tree, Tree::Node* tree_change, void annotator(Tree::Node*, score_t, score_t, score_t)) {
+		template<bool SPR44> void regraft(Tree& tree, Tree::Node* tree_change, void annotator(Tree::Node*, score_t, score_t, score_t)) {
 			setPrune(tree.root());
 			tree_change->set("spr_prune", true);
 
@@ -408,8 +413,8 @@ namespace spr44_algorithm {
 
 			if constexpr (SPR44) {
 				Tree::Node* regraft_site = get<1>(ans1);
-				bool flagprune = 0;
-				if (!(regraft_site->get<bool>("spr_prune"))) {
+				bool flagprune = false;
+				if (regraft_site && !(regraft_site->get<bool>("spr_prune"))) {
 					if (regraft_site->isLeaf()) {
 						flagprune = true;
 					}
@@ -417,20 +422,13 @@ namespace spr44_algorithm {
 						flagprune = true;
 					}
 				}
-				final_ans.push_back(make_tuple(get<0>(ans1), get<1>(ans1), tree_change, flagprune));
-
-				if (!tree_change->isLeaf()) {
-					regraft<SPR44>(tree, tree_change->leftChild(), annotator);
-					regraft<SPR44>(tree, tree_change->rightChild(), annotator);
-				}
-				return final_ans;
+				final_ans.push_back(make_tuple(get<0>(ans1), regraft_site, tree_change, flagprune));
 
 				if (!tree_change->isLeaf()) {
 					regraft<SPR44>(tree, tree_change->leftChild(), annotator);
 					regraft<SPR44>(tree, tree_change->rightChild(), annotator);
 				}
 			}
-			return {};
 		}
 
 	protected:
@@ -565,12 +563,124 @@ namespace spr44_algorithm {
 		}
 
 	protected:
+		struct BatchMove {
+			score_t gain;
+			size_t regraftId;
+			size_t pruneId;
+		};
+
+		// Collect all node dense IDs affected by pruning pruneNode and regrafting above regraftNode:
+		//   1) entire pruned subtree(pruneNode)
+		//   2) pruneNode's parent (deleted by pruneAbove), sibling, and grandparent
+		//   3) regraftNode and regraftNode's parent
+		//   4) full tree path pruneNode -> lca(pruneNode, regraftNode) -> regraftNode, plus lca's parent
+		// Disjoint affected sets guarantee pointer safety, order independence, and edge/vertex disjointness.
+		void collectAffectedNodes(Tree::Node* pruneNode, Tree::Node* regraftNode, vector<size_t>& out) {
+			out.clear();
+			auto pushNode = [&](Tree::Node* nd) {
+				if (nd != nullptr) out.push_back(nodeDenseId.at(nd));
+			};
+			// 1) entire pruned subtree
+			vector<Tree::Node*> stk = { pruneNode };
+			while (!stk.empty()) {
+				Tree::Node* cur = stk.back();
+				stk.pop_back();
+				pushNode(cur);
+				if (!cur->isLeaf()) {
+					stk.push_back(cur->leftChild());
+					stk.push_back(cur->rightChild());
+				}
+			}
+			// 2) prune neighborhood
+			Tree::Node* p = pruneNode->parent();
+			if (p != nullptr) {
+				pushNode(p);
+				Tree::Node* sib = (p->leftChild() == pruneNode) ? p->rightChild() : p->leftChild();
+				pushNode(sib);
+				pushNode(p->parent());
+			}
+			// 3) regraft neighborhood
+			pushNode(regraftNode);
+			pushNode(regraftNode->parent());
+			// 4) path to LCA
+			Tree::Node* w = getlca(pruneNode, regraftNode);
+			for (Tree::Node* cur = pruneNode; cur != nullptr; cur = cur->parent()) {
+				pushNode(cur);
+				if (cur == w) break;
+			}
+			for (Tree::Node* cur = regraftNode; cur != nullptr; cur = cur->parent()) {
+				pushNode(cur);
+				if (cur == w) break;
+			}
+			if (w != nullptr) pushNode(w->parent());
+		}
+
+		vector<BatchMove> selectDisjointBatch(bool singleOnly) {
+			vector<BatchMove> result;
+			vector<tuple<score_t, Tree::Node*, Tree::Node*>> cands;
+			cands.reserve(final_ans.size());
+			for (auto const& item : final_ans) {
+				score_t g = get<0>(item);
+				Tree::Node* v = get<1>(item);
+				Tree::Node* u = get<2>(item);
+				bool ok = get<3>(item);
+				if (!ok || !u || !v || u->isRoot()) continue;
+				if (!(g > Color::ZERO)) continue;
+				Tree::Node* p = u->parent();
+				if (p != nullptr) {
+					Tree::Node* sib = (p->leftChild() == u) ? p->rightChild() : p->leftChild();
+					if (v == p || v == sib) continue;
+				}
+				cands.emplace_back(g, v, u);
+			}
+			if (cands.empty()) return result;
+
+			std::sort(cands.begin(), cands.end(), [&](auto const& a, auto const& b) {
+				if (get<0>(a) != get<0>(b)) return get<0>(a) > get<0>(b);
+				size_t ua = nodeDenseId.at(get<2>(a)), ub = nodeDenseId.at(get<2>(b));
+				if (ua != ub) return ua < ub;
+				return nodeDenseId.at(get<1>(a)) < nodeDenseId.at(get<1>(b));
+			});
+
+			if (singleOnly) {
+				result.push_back(BatchMove{ get<0>(cands[0]), nodeDenseId.at(get<1>(cands[0])), nodeDenseId.at(get<2>(cands[0])) });
+				return result;
+			}
+
+			RMQ();
+			vector<char> used(allNodes.size(), 0);
+			vector<size_t> affected;
+			affected.reserve(64);
+			for (auto const& [g, v, u] : cands) {
+				collectAffectedNodes(u, v, affected);
+				bool conflict = false;
+				for (size_t id : affected) {
+					if (used[id]) { conflict = true; break; }
+				}
+				if (conflict) continue;
+				for (size_t id : affected) used[id] = 1;
+				result.push_back(BatchMove{ g, nodeDenseId.at(v), nodeDenseId.at(u) });
+			}
+			return result;
+		}
+
+		template<bool SPR44> vector<BatchMove> optimalSpr44Batch(void annotator(Tree::Node*, score_t, score_t, score_t), bool singleOnly) noexcept {
+			dfs(tree.root(), 0, 0);
+			if constexpr (SPR44) {
+				final_ans.clear();
+				regraft<SPR44>(tree, tree.root()->leftChild(), annotator);
+				regraft<SPR44>(tree, tree.root()->rightChild(), annotator);
+				return selectDisjointBatch(singleOnly);
+			}
+			return {};
+		}
+
 		template<bool SPR44> tuple<score_t, Tree::Node*, Tree::Node*, bool> optimalSpr44(void annotator(Tree::Node*, score_t, score_t, score_t), size_t N_BOOTSTRAPS) noexcept {
 			dfs(tree.root(), 0, 0);
 			if constexpr (SPR44) {
 				final_ans.clear();
-				final_ans = regraft<SPR44>(tree, tree.root()->leftChild(), annotator);
-				final_ans = regraft<SPR44>(tree, tree.root()->rightChild(), annotator);
+				regraft<SPR44>(tree, tree.root()->leftChild(), annotator);
+				regraft<SPR44>(tree, tree.root()->rightChild(), annotator);
 				auto it = std::max_element(
 					final_ans.begin(),
 					final_ans.end(),
@@ -589,10 +699,24 @@ namespace spr44_algorithm {
 			return {};
 		}
 
+		void refreshLeafCache() noexcept {
+			tree.makeLeftHeavyByLeafCount();
+			leafId.clear();
+			for (Tree::Node* node : tree.leaves()) leafId[node] = std::any_cast<size_t>(node->get(LEAF_ID));
+			final_ans.clear();
+			allNodes.clear();
+			nodeDenseId.clear();
+			node_euler.clear();
+			depth.clear();
+			node_to_num.clear();
+			num_to_node.clear();
+			lca.clear();
+			lg2.clear();
+		}
+
 	public:
 		StepwiseColorQuadripartitionScore_SPR44(Color& stepwiseColor, ThreadPool& threadPool, Tree& tree, int verbose = common::LogInfo::DEFAULT_VERBOSE) : stepwiseColor(stepwiseColor), threadPool(threadPool), tree(tree), LogInfo(verbose) {
-			tree.makeLeftHeavyByLeafCount();
-			for (Tree::Node* node : tree.leaves()) leafId[node] = std::any_cast<size_t>(node->get(LEAF_ID));
+			refreshLeafCache();
 		}
 
 		void labelTree(size_t N_BOOTSTRAPS) noexcept { optimalSpr44<false>(Attributes::annotate, N_BOOTSTRAPS); }
@@ -606,22 +730,181 @@ namespace spr44_algorithm {
 		using score_t = Color::score_t;
 		using ThreadPool = thread_pool::ThreadPool<array<score_t, 3>, Attributes::template Scheduler>;
 		using Tree = common::AnnotatedBinaryTree;
+		using BatchMove = typename StepwiseColorQuadripartitionScore_SPR44<Attributes>::BatchMove;
 		static inline score_t const ZERO = Color::ZERO;
 		static inline score_t constexpr EPSILON = Color::EPSILON;
+
+	private:
+		static string fmtScore(score_t v) {
+			std::ostringstream oss;
+			oss << std::setprecision(12) << v;
+			return oss.str();
+		}
+
+		static string fmtRatio(double v, int prec) {
+			std::ostringstream oss;
+			oss << std::fixed << std::setprecision(prec) << v;
+			return oss.str();
+		}
+
+		// Self-contained exact tree scoring reusing the existing stepwiseColor & threadPool
+		// (zero extra ThreadPool spawned, zero changes needed outside spr44.hpp).
+		score_t scoreTreeSelf(Tree& t) noexcept {
+			t.makeLeftHeavyByLeafCount();
+			vector<size_t> allLeaves;
+			allLeaves.reserve(this->leafId.size());
+			for (Tree::Node* nd : t.leaves()) allLeaves.push_back(std::any_cast<size_t>(nd->get(this->LEAF_ID)));
+			this->setColor(allLeaves, 0);
+			vector<Tree::Node*> internalNodes;
+			internalNodes.reserve(allLeaves.size());
+
+			auto dfsScore = [&](auto&& self, Tree::Node* node) -> vector<size_t> {
+				vector<size_t> lv;
+				if (node->isLeaf()) {
+					lv.push_back(std::any_cast<size_t>(node->get(this->LEAF_ID)));
+					this->clearSetColor(lv, 0, 2);
+					return lv;
+				}
+				vector<size_t> rc = self(self, node->rightChild());
+				this->clearSetColor(rc, 2, 0);
+				lv = self(self, node->leftChild());
+				this->clearSetColor(rc, 0, 1);
+
+				internalNodes.push_back(node);
+				Color& localSC = this->stepwiseColor;
+				std::function<array<score_t, 3>(size_t)> mapFn = [&localSC](size_t iElement) noexcept -> array<score_t, 3> {
+					return { localSC.elementScore(iElement), ZERO, ZERO };
+				};
+				this->instr.mapFuncs.emplace_back(std::move(mapFn));
+				this->instr.reduceFuncs.emplace_back([](array<score_t, 3> a, array<score_t, 3> b) noexcept -> array<score_t, 3> {
+					return { a[0] + b[0], ZERO, ZERO };
+				});
+				this->instr.zeros.push_back({ ZERO, ZERO, ZERO });
+
+				this->clearSetColor(rc, 1, 2);
+				lv.insert(lv.end(), rc.begin(), rc.end());
+				return lv;
+			};
+
+			dfsScore(dfsScore, t.root());
+			this->clearColor(allLeaves, 2);
+			score_t total = ZERO;
+			auto results = this->threadPool(this->instr);
+			for (size_t i = 0; i < results.size(); ++i) {
+				if (i < internalNodes.size()) internalNodes[i]->set(Tree::TRIPARTITION_SCORE, results[i][0]);
+				total += results[i][0];
+			}
+			this->instr.mapFuncs.clear();
+			this->instr.reduceFuncs.clear();
+			this->instr.zeros.clear();
+			t[Tree::SCORE] = total;
+			return total;
+		}
+
+		bool applyPrefixMoves(vector<BatchMove> const& batch, size_t K, size_t expectedLeaves, Tree& outTrial) noexcept {
+			outTrial = this->tree.deepCopy();
+			vector<Tree::Node*> trialNodes;
+			trialNodes.reserve(this->allNodes.size());
+			outTrial.root()->subtreeNodes(trialNodes);
+			if (trialNodes.size() != this->allNodes.size()) return false;
+			for (size_t i = 0; i < K; ++i) {
+				Tree sub = trialNodes[batch[i].pruneId]->pruneAbove();
+				trialNodes[batch[i].regraftId]->regraftAbove(sub);
+			}
+			return outTrial.leaves().size() == expectedLeaves;
+		}
 
 	public:
 		StepwiseColorSPR44(Color& stepwiseColor, ThreadPool& threadPool, Tree& tree, int verbose = common::LogInfo::DEFAULT_VERBOSE) : StepwiseColorQuadripartitionScore_SPR44<Attributes>(stepwiseColor, threadPool, tree, verbose) {}
 
 		void spr_place() noexcept {
-			auto result = this->template optimalSpr44<true>(this->dummyAnnotator, 0);
-			this->log() << "changeNumber" << get<0>(result) << std::endl;
+			// Refresh leaf cache so the same StepwiseColorSPR44 instance can be reused safely across rounds.
+			this->refreshLeafCache();
+			auto batch = this->template optimalSpr44Batch<true>(this->dummyAnnotator, false);
+			if (batch.empty()) {
+				this->log() << "[BatchSPR44] no positive candidate" << std::endl;
+				return;
+			}
 
-			Tree::Node* nodeprune = get<2>(result);
-			Tree::Node* noderegraft = get<1>(result);
+			// Unified whole-tree verification for all batch sizes (K >= 1):
+			// calibrates exact model scale (e.g. 1x in ASTRAL, 4x in CASTER) from K=1 so fill is scale-invariant,
+			// catches sub-EPSILON quadripartition gains whose whole-tree gain exceeds EPSILON, and guarantees
+			// every accepted batch is strictly at least as good as the top-1 single move.
+			Tree baseCopy = this->tree.deepCopy();
+			score_t const baseScore = scoreTreeSelf(baseCopy);
+			size_t const expectedLeaves = this->leafId.size();
+			size_t const maxBatch = batch.size();
 
-			if (get<3>(result)) {
-				Tree sub = nodeprune->pruneAbove();
-				noderegraft->regraftAbove(sub);
+			Tree trial1;
+			score_t top1Gain = ZERO;
+			bool top1Ok = applyPrefixMoves(batch, 1, expectedLeaves, trial1);
+			if (top1Ok) {
+				top1Gain = scoreTreeSelf(trial1) - baseScore;
+			}
+
+			auto logNotAccepted = [&]() {
+				if (top1Ok && top1Gain > ZERO) {
+					this->log() << "[BatchSPR44] below epsilon (top1_actual=" << fmtScore(top1Gain)
+						<< " <= " << fmtScore(EPSILON) << ")" << std::endl;
+				}
+				else {
+					this->log() << "[BatchSPR44] no positive verified move (top1_actual=" << fmtScore(top1Gain) << ")" << std::endl;
+				}
+			};
+
+			if (maxBatch == 1) {
+				if (top1Ok && top1Gain > EPSILON) {
+					this->log() << "[BatchSPR44] ACCEPT K=1/1 pred=" << fmtScore(batch[0].gain)
+						<< " actual=" << fmtScore(top1Gain) << std::endl;
+					this->tree = std::move(trial1);
+					this->refreshLeafCache();
+				}
+				else {
+					logNotAccepted();
+				}
+				return;
+			}
+
+			double const scale = (top1Ok && top1Gain > ZERO && batch[0].gain > ZERO)
+				? (double)top1Gain / (double)batch[0].gain
+				: 1.0;
+
+			size_t K = maxBatch;
+			while (K >= 2) {
+				Tree trial;
+				if (applyPrefixMoves(batch, K, expectedLeaves, trial)) {
+					score_t predGain = ZERO;
+					for (size_t i = 0; i < K; ++i) predGain += batch[i].gain;
+					score_t trialScore = scoreTreeSelf(trial);
+					score_t actualGain = trialScore - baseScore;
+					double expectedGain = scale * (double)predGain;
+					double normFill = (expectedGain > 0.0) ? (double)actualGain / expectedGain : 0.0;
+					bool beatsTop1 = (!top1Ok || actualGain >= top1Gain);
+					bool passFill = (top1Gain <= ZERO || normFill >= 0.5);
+					if (actualGain > EPSILON && beatsTop1 && passFill) {
+						this->log() << "[BatchSPR44] ACCEPT K=" << K << "/" << maxBatch
+							<< " pred=" << fmtScore(predGain) << " scale=" << fmtRatio(scale, 2)
+							<< " actual=" << fmtScore(actualGain) << " fill=" << fmtRatio(normFill, 3) << std::endl;
+						this->tree = std::move(trial);
+						this->refreshLeafCache();
+						return;
+					}
+					this->log() << "[BatchSPR44] reject K=" << K << "/" << maxBatch
+						<< " pred=" << fmtScore(predGain) << " actual=" << fmtScore(actualGain)
+						<< " fill=" << fmtRatio(normFill, 3) << ", halving" << std::endl;
+				}
+				K /= 2;
+			}
+
+			// Fallback to K=1 if all multi-move prefixes were rejected.
+			if (top1Ok && top1Gain > EPSILON) {
+				this->log() << "[BatchSPR44] ACCEPT K=1/" << maxBatch << " pred=" << fmtScore(batch[0].gain)
+					<< " actual=" << fmtScore(top1Gain) << " (fallback)" << std::endl;
+				this->tree = std::move(trial1);
+				this->refreshLeafCache();
+			}
+			else {
+				logNotAccepted();
 			}
 			return;
 		}
