@@ -57,7 +57,8 @@ ChangeLog logmain("main",
 	"2026-10-15", "Chao Zhang", "Adding guide tree support", "minor",
 	"2026-10-29", "Chao Zhang", "Supporting annotations", "patch",
 	"2026-12-29", "Chao Zhang", "Validate --root outgroup and reroot output tree", "patch",
-	"2026-12-29", "Chao Zhang", "Support verbose support annotation output", "patch");
+	"2026-12-29", "Chao Zhang", "Support verbose support annotation output", "patch",
+	"2026-12-29", "Chao Zhang", "Reject zero thread count", "patch");
 
 int main(int argc, char* argv[]) {
 	static_assert(driver::DRIVER<my_tool::Driver>);
@@ -98,6 +99,11 @@ int main(int argc, char* argv[]) {
 	ARG.parse(argc, argv);
 	common::LogInfo::setVerbose(ARG.has("no-log") ? nullptr : new std::ofstream(ARG.get<string>("log")), ARG.get<size_t>("log-verbose"), ARG.get<size_t>("verbose"));
 	ARG.print();
+	if (ARG.get<size_t>("thread") == 0) {
+		common::LogInfo errlog(-99);
+		errlog << "Error: --thread (-t) must be at least 1." << endl;
+		exit(-1);
+	}
 
 	if constexpr (driver::ANNOTATION_READY<my_tool::Driver>) {
 		common::LogInfo errlog(-99);

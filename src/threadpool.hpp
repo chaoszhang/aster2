@@ -18,7 +18,8 @@ template<NonVoid score_t> struct Instruction{
 };
 
 ChangeLog logTask("Task",
-	"2026-02-12", "Chao Zhang", "Reorder executions for better cache hits", "patch");
+	"2026-02-12", "Chao Zhang", "Reorder executions for better cache hits", "patch",
+	"2026-12-29", "Chao Zhang", "Clamp thread count to at least one", "patch");
 
 template<NonVoid score_t, std::ranges::range Range> struct Task{
 	Instruction<score_t> const *const instr;
@@ -105,8 +106,8 @@ private:
 	size_t nThreads, iElementBegin, iElementEnd;
 
 public:
-	ThreadPool(size_t nThreads, size_t iElementBegin, size_t iElementEnd) noexcept: nThreads(nThreads), iElementBegin(iElementBegin), iElementEnd(iElementEnd), block(new Block){
-		for (size_t iThread : iota((size_t) 1, nThreads)){
+	ThreadPool(size_t nThreads, size_t iElementBegin, size_t iElementEnd) noexcept: nThreads(std::max<size_t>(1, nThreads)), iElementBegin(iElementBegin), iElementEnd(iElementEnd), block(new Block){
+		for (size_t iThread : iota((size_t) 1, this->nThreads)){
 			threads.emplace_back(&ThreadPool<score_t, Scheduler>::work, block, iThread);
 		}
 	}

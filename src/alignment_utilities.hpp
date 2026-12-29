@@ -9,7 +9,8 @@ using namespace std;
 
 ChangeLog logAlignmentParser("AlignmentParser",
     "2026-02-13", "Chao Zhang", "Speeding up preprocess", "patch",
-    "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch");
+    "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch",
+    "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch");
 
 class AlignmentParser : common::LogInfo {
     bool isFasta = false, isFastaList = false, isPhylip = false;
@@ -104,8 +105,8 @@ private:
 			throw invalid_argument("FASTA format error");
         }
         i++;
-        while (i < fasta.size() && fasta[i] == ' ') i++;
-        while (i < fasta.size() && fasta[i] != ' ') {
+        while (i < fasta.size() && (fasta[i] == ' ' || fasta[i] == '\t')) i++;
+        while (i < fasta.size() && fasta[i] != ' ' && fasta[i] != '\t' && fasta[i] != '\r') {
             res += fasta[i];
             i++;
         }
@@ -220,8 +221,12 @@ private:
     bool nextSeqPhylip() {
         if (phylipNspecies == 0) return false;
         phylipNspecies--;
-        fin >> bufferName >> bufferSeq;
-        bufferSeq = removeSpace(bufferSeq);
+        if (!(fin >> bufferName)) return false;
+        bufferSeq.clear();
+        string chunk;
+        while (bufferSeq.size() < length && (fin >> chunk)) {
+            bufferSeq += removeSpace(chunk);
+        }
         return true;
     }
 
