@@ -26,7 +26,8 @@ namespace spr44_algorithm {
 	ChangeLog logSPR("logSPR",
 		"2026-10-16", "Yujie Wang", "add spr", "minor",
 		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
-		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch");
+		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch",
+		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -356,6 +357,8 @@ namespace spr44_algorithm {
 		}
 
 		void RMQ() {
+			lg2.clear();
+			lca.clear();
 			int m = node_euler.size();
 			lg2.push_back(-1);
 			for (int i = 1; i <= m; ++i) {
@@ -425,11 +428,6 @@ namespace spr44_algorithm {
 					regraft<SPR44>(tree, tree_change->rightChild(), annotator);
 				}
 				return final_ans;
-
-				if (!tree_change->isLeaf()) {
-					regraft<SPR44>(tree, tree_change->leftChild(), annotator);
-					regraft<SPR44>(tree, tree_change->rightChild(), annotator);
-				}
 			}
 			return {};
 		}
