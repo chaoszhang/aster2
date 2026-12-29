@@ -25,7 +25,8 @@ namespace spr44_algorithm {
 
 	ChangeLog logSPR("logSPR",
 		"2026-10-16", "Yujie Wang", "add spr", "minor",
-		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch");
+		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
+		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -502,6 +503,21 @@ namespace spr44_algorithm {
 			}
 		}
 
+		static bool isNoopUnrootedRegraft(Tree::Node* root, Tree::Node* treeSlice, Tree::Node* nd) noexcept {
+			Tree::Node* const oldParent = treeSlice->parent();
+			if (!oldParent) return nd == treeSlice;
+			Tree::Node* const oldSibling = (oldParent->leftChild() == treeSlice) ? oldParent->rightChild() : oldParent->leftChild();
+			if (nd == oldParent || nd == oldSibling) return true;
+			if (oldParent == root && oldSibling && !oldSibling->isLeaf()) {
+				if (nd == oldSibling->leftChild() || nd == oldSibling->rightChild()) return true;
+			}
+			if (oldParent->parent() == root) {
+				Tree::Node* const otherRootChild = (root->leftChild() == oldParent) ? root->rightChild() : root->leftChild();
+				if (nd == root || nd == otherRootChild) return true;
+			}
+			return false;
+		}
+
 		void markCutForBootstrap(Tree::Node* treeSlice, size_t iBootstrap) {
 			std::fill(sprNum.begin(), sprNum.end(), (char)0);
 			std::fill(sprEnd.begin(), sprEnd.end(), (char)0);
@@ -513,12 +529,9 @@ namespace spr44_algorithm {
 			for (auto const& [s, nd] : ans_root) {
 				if (sprPrune[nodeDenseId[nd]]) { standard = s; break; }
 			}
-			Tree::Node* const oldParent = treeSlice->parent();
-			Tree::Node* oldSibling = nullptr;
-			if (oldParent) oldSibling = (oldParent->leftChild() == treeSlice) ? oldParent->rightChild() : oldParent->leftChild();
 			for (auto const& [s, nd] : ans_root) {
 				if (sprPrune[nodeDenseId[nd]]) continue;
-				if (nd == oldParent || nd == oldSibling) continue;
+				if (isNoopUnrootedRegraft(tree.root(), treeSlice, nd)) continue;
 				if (s >= standard + Color::EPSILON) {
 					Tree::Node* const lca = getlca(treeSlice, nd);
 					sprEnd[nodeDenseId[lca]] = 1;
