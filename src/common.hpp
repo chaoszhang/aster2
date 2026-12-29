@@ -585,7 +585,8 @@ ChangeLog logAnnotatedBinaryTree("AnnotatedBinaryTree",
 	"2026-02-01", "Chao Zhang", "Add NNI and make left heavy", "patch",
 	"2026-02-02", "Chao Zhang", "Bug fix in prune above and implementation of deep copy", "patch",
 	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch",
-	"2026-12-29", "Chao Zhang", "Add taxon lookup and rerootAtTaxon for --root", "patch");
+	"2026-12-29", "Chao Zhang", "Add taxon lookup and rerootAtTaxon for --root", "patch",
+	"2026-12-29", "Chao Zhang", "Add verbose support annotation output", "patch");
 
 class AnnotatedBinaryTree : public Attributes{
 public:
@@ -741,6 +742,37 @@ public:
 				rc->displaySimpleNewickSubtree<Internal, Length>(out, internalAttr, lengthAttr);
 				out << ")";
 				if (has<Internal>(internalAttr)) out << get<Internal>(internalAttr);
+			}
+			else {
+				if (has<size_t>(LEAF_ID)) out << taxonName2ID[get<size_t>(LEAF_ID)];
+			}
+			if (has<Length>(lengthAttr)) out << ":" << get<Length>(lengthAttr);
+			return out;
+		}
+
+		template<typename Internal, typename Length, LOG_OR_OSTREAM Ostream> Ostream& displayVerboseNewickSubtree(Ostream& out, vector<string> const& internalAttrs, string const& lengthAttr) const {
+			if (!isLeaf()) {
+				out << "(";
+				lc->displayVerboseNewickSubtree<Internal, Length>(out, internalAttrs, lengthAttr);
+				out << ",";
+				rc->displayVerboseNewickSubtree<Internal, Length>(out, internalAttrs, lengthAttr);
+				out << ")";
+				bool first = true;
+				for (string const& attr : internalAttrs) {
+					if (has<double>(attr)) {
+						out << (first ? "'[" : ";") << attr << "=" << get<double>(attr);
+						first = false;
+					}
+					else if (has<long long>(attr)) {
+						out << (first ? "'[" : ";") << attr << "=" << get<long long>(attr);
+						first = false;
+					}
+					else if (has<string>(attr)) {
+						out << (first ? "'[" : ";") << attr << "=" << get<string>(attr);
+						first = false;
+					}
+				}
+				if (!first) out << "]'";
 			}
 			else {
 				if (has<size_t>(LEAF_ID)) out << taxonName2ID[get<size_t>(LEAF_ID)];
@@ -942,6 +974,12 @@ public:
 
 	template<typename Internal, typename Length, LOG_OR_OSTREAM Ostream> Ostream& displaySimpleNewick(Ostream& out, string const& internalAttr, string const& lengthAttr) const {
 		if (!empty()) root()->displaySimpleNewickSubtree<Internal, Length>(out, internalAttr, lengthAttr);
+		out << ";";
+		return out;
+	}
+
+	template<typename Internal, typename Length, LOG_OR_OSTREAM Ostream> Ostream& displayVerboseNewick(Ostream& out, vector<string> const& internalAttrs, string const& lengthAttr) const {
+		if (!empty()) root()->displayVerboseNewickSubtree<Internal, Length>(out, internalAttrs, lengthAttr);
 		out << ";";
 		return out;
 	}

@@ -56,7 +56,8 @@ ChangeLog logmain("main",
 	"2026-03-02", "Chao Zhang", "Allowing no support for quad score undefined", "patch",
 	"2026-10-15", "Chao Zhang", "Adding guide tree support", "minor",
 	"2026-10-29", "Chao Zhang", "Supporting annotations", "patch",
-	"2026-12-29", "Chao Zhang", "Validate --root outgroup and reroot output tree", "patch");
+	"2026-12-29", "Chao Zhang", "Validate --root outgroup and reroot output tree", "patch",
+	"2026-12-29", "Chao Zhang", "Support verbose support annotation output", "patch");
 
 int main(int argc, char* argv[]) {
 	static_assert(driver::DRIVER<my_tool::Driver>);
@@ -152,8 +153,11 @@ int main(int argc, char* argv[]) {
 		ARG.log() << "Time after optimization: " << (std::chrono::duration_cast<std::chrono::minutes>(Clock::now() - start)).count() << " minute(s)" << std::endl;
 
 		string supportKey, lengthKey;
+		std::vector<string> verboseSupportKeys;
+		bool const verboseSupport = ARG.has("support") && ARG.get<string>("support") == "verbose";
 		if constexpr (driver::ANNOTATION_READY<my_tool::Driver>) {
-			supportKey = driver::annotate<my_tool::Driver, Color>(ARG.get<string>("support"), stepwiseColorSharedConstData, tree, nThreads, 0);
+			if (verboseSupport) verboseSupportKeys = driver::annotateAll<my_tool::Driver, Color>(stepwiseColorSharedConstData, tree, nThreads, 0);
+			else supportKey = driver::annotate<my_tool::Driver, Color>(ARG.get<string>("support"), stepwiseColorSharedConstData, tree, nThreads, 0);
 			lengthKey = driver::annotate<my_tool::Driver, Color>(ARG.get<string>("length"), stepwiseColorSharedConstData, tree, nThreads, 0);
 		}
 
@@ -161,11 +165,13 @@ int main(int argc, char* argv[]) {
 
 		if (ARG.has("output")) {
 			std::ofstream fout(ARG.get<string>("output"));
-			tree.displaySimpleNewick<double, double>(fout, supportKey, lengthKey);
+			if (verboseSupport) tree.displayVerboseNewick<typename Color::score_t, double>(fout, verboseSupportKeys, lengthKey);
+			else tree.displaySimpleNewick<double, double>(fout, supportKey, lengthKey);
 			fout << endl;
 		}
 		else {
-			tree.displaySimpleNewick<double, double>(std::cout, supportKey, lengthKey);
+			if (verboseSupport) tree.displayVerboseNewick<typename Color::score_t, double>(std::cout, verboseSupportKeys, lengthKey);
+			else tree.displaySimpleNewick<double, double>(std::cout, supportKey, lengthKey);
 			std::cout << endl;
 		}
 	}, Driver::getStepwiseColorSharedConstData());

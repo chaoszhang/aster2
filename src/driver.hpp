@@ -28,6 +28,19 @@ template<template<bool> class Driver, class Color> requires (!ANNOTATION_READY<D
 	return "";
 }
 
+template<template<bool> class Driver, class Color> requires ANNOTATION_READY<Driver> std::vector<std::string> const annotateAll(typename Color::SharedConstData const& data, common::AnnotatedBinaryTree& tree, size_t nThreads, int verbose) {
+	std::vector<std::string> raw = Driver<true>::BranchAnnotations::template annotateAll<Color>(data, tree, nThreads, 0);
+	std::vector<std::string> uniqueKeys;
+	for (std::string const& k : raw) {
+		if (std::find(uniqueKeys.begin(), uniqueKeys.end(), k) == uniqueKeys.end()) uniqueKeys.push_back(k);
+	}
+	return uniqueKeys;
+}
+
+template<template<bool> class Driver, class Color> requires (!ANNOTATION_READY<Driver>) std::vector<std::string> const annotateAll(typename Color::SharedConstData const& data, common::AnnotatedBinaryTree& tree, size_t nThreads, int verbose) {
+	return {};
+}
+
 template<template<bool> class Driver> requires ANNOTATION_READY<Driver> bool const isValid(std::string const& name) {
 	return Driver<true>::BranchAnnotations::isValid(name);
 }
