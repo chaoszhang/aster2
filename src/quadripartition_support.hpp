@@ -86,7 +86,8 @@ public:
 template<stepwise_colorable::QUADRIPARTITION_STEPWISE_COLORABLE Color> QuartetScore::Data<Color> const QuartetScore::Data<Color>::ZERO = QuartetScore::Data<Color>();
 
 ChangeLog logLocalBlockBootstrap("LocalBlockBootstrap",
-	"2026-02-07", "Chao Zhang", "First version", "minor");
+	"2026-02-07", "Chao Zhang", "First version", "minor",
+	"2026-12-29", "Chao Zhang", "Clear bootstrap and fix single-block reduce index", "patch");
 
 class LocalBlockBootstrap {
 public:
@@ -110,9 +111,16 @@ public:
 	private:
 		vector<pair<size_t, score_t> > scores;
 
+		static Data fromBlock(size_t iBlock, score_t score) {
+			Data d(0, score);
+			d.scores[0].first = iBlock;
+			return d;
+		}
+
 	public:
 		template<typename T> static void staticInitialize(common::Random<T>& random, size_t nElmnts) noexcept {
 			nElements = nElmnts;
+			bootstrap.clear();
 			std::uniform_int_distribution<size_t> uniform(0, N_BLOCKS - 1);
 			for (size_t iBootstrap : std::views::iota((size_t)0, N_BOOTSTRAPS)) {
 				bootstrap.emplace_back();
@@ -129,7 +137,7 @@ public:
 		}
 
 		Data(size_t iElement, score_t score) {
-			size_t iBlock = iElement * N_BLOCKS / nElements;
+			size_t iBlock = (nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0;
 			scores.push_back({ iBlock, score });
 		}
 
@@ -141,7 +149,7 @@ public:
 
 		static Data reduce(Data const& a, Data const& b) noexcept {
 			if (a.scores.size() == 1 && b.scores.size() == 1 && a.scores[0].first == b.scores[0].first) {
-				return Data(a.scores[0].first, a.scores[0].second + b.scores[0].second);
+				return fromBlock(a.scores[0].first, a.scores[0].second + b.scores[0].second);
 			}
 			Data res;
 			if (a.scores.size() == 1) res.scores[a.scores[0].first].second += a.scores[0].second;

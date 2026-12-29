@@ -45,7 +45,8 @@ namespace quadripartition_support_spr44 {
 
 	ChangeLog logSPR44BlockBootstrap("SPR44BlockBootstrap",
 		"2026-10-16", "Yujie Wang", "First version", "minor",
-		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch");
+		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
+		"2026-12-29", "Chao Zhang", "Fix single-block reduce index and guard zero elements", "patch");
 
 	class SPR44BlockBootstrap {
 	public:
@@ -68,6 +69,12 @@ namespace quadripartition_support_spr44 {
 
 		private:
 			vector<pair<size_t, score_t> > scores;
+
+			static Data fromBlock(size_t iBlock, score_t score) {
+				Data d(0, score);
+				d.scores[0].first = iBlock;
+				return d;
+			}
 
 		public:
 			template<typename T> static void staticInitialize(common::Random<T>& random, size_t nElmnts) noexcept {
@@ -92,7 +99,7 @@ namespace quadripartition_support_spr44 {
 			}
 
 			Data(size_t iElement, score_t score) {
-				size_t iBlock = iElement * N_BLOCKS / nElements;
+				size_t iBlock = (nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0;
 				scores.push_back({ iBlock, score });
 			}
 
@@ -104,7 +111,7 @@ namespace quadripartition_support_spr44 {
 
 			static Data reduce(Data const& a, Data const& b) noexcept {
 				if (a.scores.size() == 1 && b.scores.size() == 1 && a.scores[0].first == b.scores[0].first) {
-					return Data(a.scores[0].first, a.scores[0].second + b.scores[0].second);
+					return fromBlock(a.scores[0].first, a.scores[0].second + b.scores[0].second);
 				}
 				Data res;
 				if (a.scores.size() == 1) res.scores[a.scores[0].first].second += a.scores[0].second;
