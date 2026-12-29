@@ -10,7 +10,8 @@ using namespace std;
 ChangeLog logAlignmentParser("AlignmentParser",
     "2026-02-13", "Chao Zhang", "Speeding up preprocess", "patch",
     "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch",
-    "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch");
+    "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch",
+    "2026-12-29", "Chao Zhang", "Configure read buffer before opening file and reserve ambiguity buffer", "patch");
 
 class AlignmentParser : common::LogInfo {
     bool isFasta = false, isFastaList = false, isPhylip = false;
@@ -24,6 +25,7 @@ class AlignmentParser : common::LogInfo {
     bool firstFastaSeq;
     ifstream fin;
     vector<char> file_buffer;
+    bool bufferConfigured = false;
     char NA[256] = {};
 
     static size_t constexpr BUFFER_SIZE = 1024 * 1024 * 64;
@@ -146,8 +148,11 @@ private:
 
     void initPhylip(const string& fileName) {
         isPhylip = true;
+        if (!bufferConfigured) {
+            fin.rdbuf()->pubsetbuf(file_buffer.data(), BUFFER_SIZE);
+            bufferConfigured = true;
+        }
         fin.open(fileName);
-        fin.rdbuf()->pubsetbuf(file_buffer.data(), BUFFER_SIZE);
     }
 
     void initFasta(const string& fileName) {
@@ -192,8 +197,11 @@ private:
         fastaQueue.pop();
         log() << "Processing " << fileName << " ... \n";
         fin.close();
+        if (!bufferConfigured) {
+            fin.rdbuf()->pubsetbuf(file_buffer.data(), BUFFER_SIZE);
+            bufferConfigured = true;
+        }
         fin.open(fileName);
-        fin.rdbuf()->pubsetbuf(file_buffer.data(), BUFFER_SIZE);
         if (!parseSeqFasta()) {
             cerr << "Error: FASTA file empty!\n";
 			throw invalid_argument("Empty FASTA file");
@@ -238,6 +246,7 @@ private:
 
     string toAmbiguity(const string& seq) {
         string res;
+        res.reserve(seq.size());
         if (!ambiguitySecond) {
             for (char c : seq) {
                 switch (c) {
