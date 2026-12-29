@@ -55,7 +55,8 @@ ChangeLog logmain("main",
 	"2026-02-13", "Chao Zhang", "Add time in logs", "patch",
 	"2026-03-02", "Chao Zhang", "Allowing no support for quad score undefined", "patch",
 	"2026-10-15", "Chao Zhang", "Adding guide tree support", "minor",
-	"2026-10-29", "Chao Zhang", "Supporting annotations", "patch");
+	"2026-10-29", "Chao Zhang", "Supporting annotations", "patch",
+	"2026-12-29", "Chao Zhang", "Validate --root outgroup and reroot output tree", "patch");
 
 int main(int argc, char* argv[]) {
 	static_assert(driver::DRIVER<my_tool::Driver>);
@@ -111,13 +112,16 @@ int main(int argc, char* argv[]) {
 		}
 	}
 
-	if (ARG.has("root")) common::taxonName2ID[ARG.get<string>("root")];
-	
 	auto start = Clock::now();
 
 	ARG.log() << "Parsing input file(s)..." << endl;
 
 	std::visit([&start]<typename StepwiseColorSharedConstData>(StepwiseColorSharedConstData const& stepwiseColorSharedConstData){
+		if (ARG.has("root") && !common::taxonName2ID.contains(ARG.get<string>("root"))) {
+			common::LogInfo errlog(-99);
+			errlog << "Error: Outgroup taxon '" << ARG.get<string>("root") << "' specified by --root was not found in the input!" << endl;
+			exit(-1);
+		}
 		size_t nTaxa = common::taxonName2ID.nTaxa();
 		size_t nThreads = ARG.get<size_t>("thread");
 		size_t nRounds = ARG.get<size_t>("initial-round");
@@ -141,6 +145,7 @@ int main(int argc, char* argv[]) {
 
 		ARG.log() << "Optimiziation algorithm starts..." << endl;
 		common::AnnotatedBinaryTree tree = Alg::heuristSearch(stepwiseColorSharedConstData, nTaxa, nRounds, nSubsequent, nThreads, 0, Alg::defaultProcedure, guides);
+		if (ARG.has("root")) tree.rerootAtTaxon(common::taxonName2ID[ARG.get<string>("root")]);
 
 		tree.displaySimpleNewick(ARG.log() << "Final tree: ") << endl;
 

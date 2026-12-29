@@ -554,6 +554,11 @@ public:
 		return realName.contains(name) ? realName.at(name) : name;
 	}
 
+	bool contains(string const& name) {
+		parseMap();
+		return name2id.contains(getRealName(name));
+	}
+
 	size_t operator[](string const& name) {
 		parseMap();
 		string real_name = getRealName(name);
@@ -579,7 +584,8 @@ template<template<typename> typename T, typename... Args> concept ATTRIBUTES_DIS
 ChangeLog logAnnotatedBinaryTree("AnnotatedBinaryTree",
 	"2026-02-01", "Chao Zhang", "Add NNI and make left heavy", "patch",
 	"2026-02-02", "Chao Zhang", "Bug fix in prune above and implementation of deep copy", "patch",
-	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch");
+	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch",
+	"2026-12-29", "Chao Zhang", "Add taxon lookup and rerootAtTaxon for --root", "patch");
 
 class AnnotatedBinaryTree : public Attributes{
 public:
@@ -962,6 +968,36 @@ public:
 
 	AnnotatedBinaryTree deepCopy() const noexcept {
 		return *this;
+	}
+	bool rerootAtTaxon(size_t outgroupId) noexcept {
+		if (empty() || root()->isLeaf()) return false;
+		Node* target = nullptr;
+		for (Node* leaf : leaves()) {
+			if (leaf->has<size_t>(LEAF_ID) && leaf->get<size_t>(LEAF_ID) == outgroupId) {
+				target = leaf;
+				break;
+			}
+		}
+		if (!target) return false;
+		vector<Node*> path;
+		for (Node* cur = target; cur != nullptr; cur = cur->parent()) path.push_back(cur);
+		if (path.size() <= 2) {
+			makeLeftHeavyByLeafCount();
+			return true;
+		}
+		Node* r = root();
+		Node* curr = path[path.size() - 2];
+		Node* other = (r->leftChild() == curr) ? r->rightChild() : r->leftChild();
+		for (size_t idx = path.size() - 2; idx >= 1; --idx) {
+			Node* next = path[idx - 1];
+			Node* sib = (curr->leftChild() == next) ? curr->rightChild() : curr->leftChild();
+			AnnotatedBinaryTree sub = sib->pruneAbove();
+			other->regraftAbove(sub);
+			other = other->parent();
+			curr = next;
+		}
+		makeLeftHeavyByLeafCount();
+		return true;
 	}
 };
 

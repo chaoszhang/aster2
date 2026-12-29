@@ -732,7 +732,9 @@ public:
 			}
 		}
 		{
-			Tree tree = cdp.optimalUnrootedTree(ZERO);
+			size_t const outgroup = (ARG.has("root") && common::taxonName2ID.contains(ARG.get<std::string>("root")))
+				? common::taxonName2ID[ARG.get<std::string>("root")] : 0;
+			Tree tree = cdp.optimalUnrootedTree(ZERO, outgroup);
 			typename TP_ST::Prereq tp_stp = prereq_TP_ST(nThreads, 0, data.nElements(), verbose);
 			TP_ST tp_st(tp_stp);
 			Tree tree2 = tp_st(color, std::move(tree));
