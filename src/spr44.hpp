@@ -28,7 +28,8 @@ namespace spr44_algorithm {
 		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
 		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch",
 		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch",
-		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch");
+		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch",
+		"2026-12-29", "Chao Zhang", "Cache bootstrap value pointers in SPR44 support", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -440,6 +441,7 @@ namespace spr44_algorithm {
 		vector<pair<typename Color::score_t, Tree::Node*> > ans_root = {};
 		// 当前 replicate 下每个节点的 (s0,s1,s2)，由块值展开而来（复用同一块内存）
 		vector<array<typename Color::score_t, 3> > replicateValues = {};
+		vector<BootstrapValues<typename Color::score_t>*> denseBootstrapValues = {};
 		void initBootstrapState(size_t nBootstrap) {
 			nBootstraps = nBootstrap;
 			wordsPerNode = (nBootstraps + 63) / 64;
@@ -449,8 +451,11 @@ namespace spr44_algorithm {
 			sprNum.assign(n, 0);
 			markedBits.assign(n * wordsPerNode, 0ULL);
 			size_t const nBlocks = bootstrapNBlocks ? bootstrapNBlocks : nBootstraps;
-			for (Tree::Node* node : allNodes) {
-				bootstrapValues<typename Color::score_t>(node).assign(nBlocks, std::array<typename Color::score_t, 3>{ Color::ZERO, Color::ZERO, Color::ZERO });
+			denseBootstrapValues.resize(n);
+			for (size_t i = 0; i < n; ++i) {
+				auto& bv = bootstrapValues<typename Color::score_t>(allNodes[i]);
+				bv.assign(nBlocks, std::array<typename Color::score_t, 3>{ Color::ZERO, Color::ZERO, Color::ZERO });
+				denseBootstrapValues[i] = &bv;
 			}
 			replicateValues.assign(n, std::array<typename Color::score_t, 3>{ Color::ZERO, Color::ZERO, Color::ZERO });
 			RMQ();
@@ -484,7 +489,7 @@ namespace spr44_algorithm {
 			static std::vector<size_t> const noBlocks = {};
 			auto const& blocks = (iBootstrap < bootstrapBlockIndex.size()) ? bootstrapBlockIndex[iBootstrap] : noBlocks;
 			for (size_t i = 0; i < allNodes.size(); ++i) {
-				auto const& bv = bootstrapValues<typename Color::score_t>(allNodes[i]);
+				auto const& bv = *denseBootstrapValues[i];
 				typename Color::score_t a0 = Color::ZERO, a1 = Color::ZERO, a2 = Color::ZERO;
 				for (size_t iBlock : blocks) {
 					if (iBlock >= bv.size()) continue;

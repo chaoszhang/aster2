@@ -87,7 +87,7 @@ template<stepwise_colorable::QUADRIPARTITION_STEPWISE_COLORABLE Color> QuartetSc
 
 ChangeLog logLocalBlockBootstrap("LocalBlockBootstrap",
 	"2026-02-07", "Chao Zhang", "First version", "minor",
-	"2026-12-29", "Chao Zhang", "Clear bootstrap and fix single-block reduce index", "patch");
+	"2026-12-29", "Chao Zhang", "Zero-allocation flat block bootstrap data", "patch");
 
 class LocalBlockBootstrap {
 public:
@@ -109,12 +109,17 @@ public:
 		static vector<vector<size_t> > bootstrap;
 
 	private:
-		vector<pair<size_t, score_t> > scores;
+		bool isSingle = false;
+		size_t singleBlock = 0;
+		score_t singleScore = Color::ZERO;
+		array<score_t, N_BLOCKS> blockScores{};
 
-		static Data fromBlock(size_t iBlock, score_t score) {
-			Data d(0, score);
-			d.scores[0].first = iBlock;
-			return d;
+		struct BlockTag {};
+		Data(BlockTag, size_t iBlock, score_t score) noexcept : isSingle(true), singleBlock(iBlock), singleScore(score) {}
+
+		static score_t blockValue(Data const& x, size_t iBlock) noexcept {
+			if (x.isSingle) return (x.singleBlock == iBlock) ? x.singleScore : Color::ZERO;
+			return x.blockScores[iBlock];
 		}
 
 	public:
@@ -130,16 +135,10 @@ public:
 			}
 		}
 
-		Data() {
-			for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) {
-				scores.emplace_back(iBlock, 0);
-			}
-		}
+		Data() noexcept = default;
 
-		Data(size_t iElement, score_t score) {
-			size_t iBlock = (nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0;
-			scores.push_back({ iBlock, score });
-		}
+		Data(size_t iElement, score_t score) noexcept
+			: isSingle(true), singleBlock((nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0), singleScore(score) {}
 
 		static array<Data, 3> map(Color& color, size_t iElement) noexcept {
 			array<score_t, 3> scores = color.elementQuadripartitionScores(iElement);
@@ -148,17 +147,22 @@ public:
 		}
 
 		static Data reduce(Data const& a, Data const& b) noexcept {
-			if (a.scores.size() == 1 && b.scores.size() == 1 && a.scores[0].first == b.scores[0].first) {
-				return fromBlock(a.scores[0].first, a.scores[0].second + b.scores[0].second);
+			if (!a.isSingle && b.isSingle) {
+				Data res = a;
+				res.blockScores[b.singleBlock] += b.singleScore;
+				return res;
+			}
+			if (a.isSingle && b.isSingle && a.singleBlock == b.singleBlock) {
+				return Data(BlockTag{}, a.singleBlock, a.singleScore + b.singleScore);
 			}
 			Data res;
-			if (a.scores.size() == 1) res.scores[a.scores[0].first].second += a.scores[0].second;
+			if (a.isSingle) res.blockScores[a.singleBlock] += a.singleScore;
 			else {
-				for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.scores[iBlock].second += a.scores[iBlock].second;
+				for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.blockScores[iBlock] += a.blockScores[iBlock];
 			}
-			if (b.scores.size() == 1) res.scores[b.scores[0].first].second += b.scores[0].second;
+			if (b.isSingle) res.blockScores[b.singleBlock] += b.singleScore;
 			else {
-				for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.scores[iBlock].second += b.scores[iBlock].second;
+				for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.blockScores[iBlock] += b.blockScores[iBlock];
 			}
 			return res;
 		}
@@ -168,9 +172,9 @@ public:
 			for (size_t iBootstrap : std::views::iota((size_t)0, N_BOOTSTRAPS)) {
 				score_t s0 = 0, s1 = 0, s2 = 0;
 				for (size_t iBlock : bootstrap[iBootstrap]) {
-					s0 += left_right.scores[iBlock].second;
-					s1 += left_outgroup.scores[iBlock].second;
-					s2 += right_outgroup.scores[iBlock].second;
+					s0 += blockValue(left_right, iBlock);
+					s1 += blockValue(left_outgroup, iBlock);
+					s2 += blockValue(right_outgroup, iBlock);
 				}
 				if (s0 > s1 && s0 > s2) cnt++;
 			}

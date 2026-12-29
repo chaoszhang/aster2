@@ -46,7 +46,7 @@ namespace quadripartition_support_spr44 {
 	ChangeLog logSPR44BlockBootstrap("SPR44BlockBootstrap",
 		"2026-10-16", "Yujie Wang", "First version", "minor",
 		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
-		"2026-12-29", "Chao Zhang", "Fix single-block reduce index and guard zero elements", "patch");
+		"2026-12-29", "Chao Zhang", "Zero-allocation flat block bootstrap data", "patch");
 
 	class SPR44BlockBootstrap {
 	public:
@@ -68,13 +68,13 @@ namespace quadripartition_support_spr44 {
 			static vector<vector<size_t> > bootstrapSPR44;
 
 		private:
-			vector<pair<size_t, score_t> > scores;
+			bool isSingle = false;
+			size_t singleBlock = 0;
+			score_t singleScore = Color::ZERO;
+			array<score_t, N_BLOCKS> blockScores{};
 
-			static Data fromBlock(size_t iBlock, score_t score) {
-				Data d(0, score);
-				d.scores[0].first = iBlock;
-				return d;
-			}
+			struct BlockTag {};
+			Data(BlockTag, size_t iBlock, score_t score) noexcept : isSingle(true), singleBlock(iBlock), singleScore(score) {}
 
 		public:
 			template<typename T> static void staticInitialize(common::Random<T>& random, size_t nElmnts) noexcept {
@@ -92,16 +92,10 @@ namespace quadripartition_support_spr44 {
 				spr44_algorithm::bootstrapBlockIndex.assign(bootstrapSPR44.begin(), bootstrapSPR44.begin() + std::min(bootstrapSPR44.size(), N_BOOTSTRAPS));
 			}
 
-			Data() {
-				for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) {
-					scores.emplace_back(iBlock, 0);
-				}
-			}
+			Data() noexcept = default;
 
-			Data(size_t iElement, score_t score) {
-				size_t iBlock = (nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0;
-				scores.push_back({ iBlock, score });
-			}
+			Data(size_t iElement, score_t score) noexcept
+				: isSingle(true), singleBlock((nElements > 0) ? (iElement * N_BLOCKS / nElements) : 0), singleScore(score) {}
 
 			static array<Data, 3> map(Color& color, size_t iElement) noexcept {
 				array<score_t, 3> scores = color.elementQuadripartitionScores(iElement);
@@ -110,26 +104,29 @@ namespace quadripartition_support_spr44 {
 			}
 
 			static Data reduce(Data const& a, Data const& b) noexcept {
-				if (a.scores.size() == 1 && b.scores.size() == 1 && a.scores[0].first == b.scores[0].first) {
-					return fromBlock(a.scores[0].first, a.scores[0].second + b.scores[0].second);
+				if (!a.isSingle && b.isSingle) {
+					Data res = a;
+					res.blockScores[b.singleBlock] += b.singleScore;
+					return res;
+				}
+				if (a.isSingle && b.isSingle && a.singleBlock == b.singleBlock) {
+					return Data(BlockTag{}, a.singleBlock, a.singleScore + b.singleScore);
 				}
 				Data res;
-				if (a.scores.size() == 1) res.scores[a.scores[0].first].second += a.scores[0].second;
+				if (a.isSingle) res.blockScores[a.singleBlock] += a.singleScore;
 				else {
-					for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.scores[iBlock].second += a.scores[iBlock].second;
+					for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.blockScores[iBlock] += a.blockScores[iBlock];
 				}
-				if (b.scores.size() == 1) res.scores[b.scores[0].first].second += b.scores[0].second;
+				if (b.isSingle) res.blockScores[b.singleBlock] += b.singleScore;
 				else {
-					for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.scores[iBlock].second += b.scores[iBlock].second;
+					for (size_t iBlock : std::views::iota((size_t)0, N_BLOCKS)) res.blockScores[iBlock] += b.blockScores[iBlock];
 				}
 				return res;
 			}
 
-			// 取某个块的分数：scores 可能是"50 块全量"或"单块稀疏"两种形态
 			static score_t blockValue(Data const& x, size_t iBlock) noexcept {
-				if (x.scores.size() == N_BLOCKS) return x.scores[iBlock].second;
-				if (x.scores.size() == 1) return (x.scores[0].first == iBlock) ? x.scores[0].second : score_t(0);
-				return score_t(0);
+				if (x.isSingle) return (x.singleBlock == iBlock) ? x.singleScore : score_t(0);
+				return x.blockScores[iBlock];
 			}
 
 			static void annotate(common::AnnotatedBinaryTree::Node* node, Data const& left, Data const& right, Data const& outgroup) noexcept {
