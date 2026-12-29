@@ -27,7 +27,8 @@ namespace spr44_algorithm {
 		"2026-10-16", "Yujie Wang", "add spr", "minor",
 		"2026-10-19", "Chao Zhang", "memory efficiency improvements by DeepSeek", "patch",
 		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch",
-		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch");
+		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch",
+		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -194,32 +195,34 @@ namespace spr44_algorithm {
 			instr.zeros.clear();
 		}
 
-		template<bool SPR44> void colorSubtree(Tree::Node* node, void annotator(Tree::Node*, score_t, score_t, score_t)) noexcept {
+		void colorSubtreeSet(Tree::Node* node) noexcept {
 			if (node->get<bool>("spr_prune")) return;
 			if (node->isLeaf()) {
 				clearSetColor(leaves(node), 0, 2);
 				return;
 			}
 
-			vector<size_t> rcLeaves = {};
-			rcLeaves = leaves(node->rightChild());
+			vector<size_t> rcLeaves = leaves(node->rightChild());
 
-			colorSubtree<SPR44>(node->rightChild(), annotator);
+			colorSubtreeSet(node->rightChild());
 			clearSetColor(rcLeaves, 2, 0);
-			colorSubtree<SPR44>(node->leftChild(), annotator);
+			colorSubtreeSet(node->leftChild());
 
 			clearSetColor(rcLeaves, 0, 1);
 			computeScore();
 			clearSetColor(rcLeaves, 1, 2);
+		}
 
-			runCachedInstructions();
+		template<bool SPR44> void colorSubtreeGet(Tree::Node* node, void annotator(Tree::Node*, score_t, score_t, score_t)) noexcept {
+			if (node->get<bool>("spr_prune") || node->isLeaf()) return;
 
-			array<score_t, 3> Scores = { ZERO, ZERO, ZERO };
-			Scores = getComputedScore();
+			colorSubtreeGet<SPR44>(node->rightChild(), annotator);
+			colorSubtreeGet<SPR44>(node->leftChild(), annotator);
+
+			array<score_t, 3> Scores = getComputedScore();
 			auto [left, right, outgroup] = Scores;
 			if constexpr (SPR44) node->set(PLACE44, Scores);
 			annotator(node, left, right, outgroup);
-			return;
 		}
 
 		template<bool SPR44> void colorTree(void annotator(Tree::Node*, score_t, score_t, score_t), vector<Tree::Node*> leafId_Slice) noexcept {
@@ -236,11 +239,12 @@ namespace spr44_algorithm {
 			}
 			clearSetColor(leaves_slice, 0, 3);
 
-			colorSubtree<SPR44>(tree.root(), annotator);
+			colorSubtreeSet(tree.root());
 
 			clearSetColor(leaves_slice, 3, 2);
 			clearColor(leaves, 2);
 			runCachedInstructions();
+			colorSubtreeGet<SPR44>(tree.root(), annotator);
 
 			if constexpr (stepwise_colorable::SET_QUADRIPARTITION_MODE<Color>) stepwiseColor.setQuadripartitionMode(false);
 			return;
