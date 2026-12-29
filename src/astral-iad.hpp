@@ -230,7 +230,7 @@ namespace DriverHelper {
 	using namespace std;
 
 	namespace Newick {
-		void skipWhitespace(string_view& sv) noexcept { while (!sv.empty() && isspace(sv.front())) sv.remove_prefix(1); }
+		void skipWhitespace(string_view& sv) noexcept { while (!sv.empty() && isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1); }
 
 		pair<string, string> splitLabelAndLength(string_view& sv) noexcept {
 			skipWhitespace(sv);
@@ -267,16 +267,17 @@ namespace DriverHelper {
 
 		Node(string_view& sv) { // Assuming the input is a valid Newick format
 			Newick::skipWhitespace(sv);
+			if (sv.empty()) throw std::invalid_argument("Empty Newick tree");
 			if (sv[0] == '(') {
 				sv.remove_prefix(1);
 				while (true) {
 					children.emplace_back(make_shared<Node>(sv));
 					Newick::skipWhitespace(sv);
-					if (sv[0] == ',') {
+					if (!sv.empty() && sv[0] == ',') {
 						sv.remove_prefix(1);
 						continue;
 					}
-					else if (sv[0] == ')') {
+					else if (!sv.empty() && sv[0] == ')') {
 						sv.remove_prefix(1);
 						break;
 					}
@@ -348,13 +349,25 @@ namespace DriverHelper {
 		DataClass data;
 		data.multiplier = multiplier;
 		ifstream fin(ARG.get<string>("input"));
+		if (!fin.is_open()) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Unable to open input file: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
+		}
 		string line;
 		vector<shared_ptr<Node> > trees;
 		while (getline(fin, line)) {
 			string_view sv(line);
+			Newick::skipWhitespace(sv);
+			if (sv.empty() || sv.front() == ';') continue;
 			shared_ptr<Node> root(new Node(sv));
 			root->huffman();
 			trees.push_back(root);
+		}
+		if (trees.empty()) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: No valid Newick trees found in input file: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
 		}
 		data.nTaxa = common::taxonName2ID.nTaxa();
 		for (auto& tree : trees) {

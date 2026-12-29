@@ -149,8 +149,17 @@ using namespace std;
 typename Color::SharedConstData read() noexcept {
 	typename Color::SharedConstData data;
 	ifstream fin(ARG.get<string>("input"));
-	int nTaxa, nElements;
-	fin >> nTaxa >> nElements;
+	if (!fin.is_open()) {
+		common::LogInfo errlog(-99);
+		errlog.log() << "Error: Unable to open input file: " << ARG.get<string>("input") << std::endl;
+		exit(-1);
+	}
+	int nTaxa = 0, nElements = 0;
+	if (!(fin >> nTaxa >> nElements) || nTaxa <= 0 || nElements <= 0) {
+		common::LogInfo errlog(-99);
+		errlog.log() << "Error: Invalid header in input file: " << ARG.get<string>("input") << std::endl;
+		exit(-1);
+	}
 	data.elements.resize(nElements);
 	data.nTaxa = nTaxa;
 	for (int iElement = 0; iElement < nElements; ++iElement) {

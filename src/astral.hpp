@@ -36,7 +36,8 @@ template<typename score_type, bool wSupport, bool wLength> struct StepwiseColorD
 
 ChangeLog logColor("Color",
 	"2026-03-30", "Chao Zhang", "Bug fix in resolving polytomies", "patch",
-	"2026-11-17", "Chao Zhang", "Bug fix for missing taxa", "patch");
+	"2026-11-17", "Chao Zhang", "Bug fix for missing taxa", "patch",
+	"2026-12-29", "Chao Zhang", "Fix Newick blank lines, file open checks, and support range guard", "patch");
 
 template<STEPWISE_COLOR_ATTRIBUTES Attributes> class Color {
 public:
@@ -293,7 +294,7 @@ namespace DriverHelper {
 	using namespace std;
 
 	namespace Newick{
-		void skipWhitespace(string_view &sv) noexcept { while (!sv.empty() && isspace(sv.front())) sv.remove_prefix(1); }
+		void skipWhitespace(string_view &sv) noexcept { while (!sv.empty() && isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1); }
 
 		pair<string, string> splitLabelAndLength(string_view& sv) noexcept {
 			skipWhitespace(sv);
@@ -339,16 +340,17 @@ namespace DriverHelper {
 	
 		Node(string_view& sv) { // Assuming the input is a valid Newick format
 			Newick::skipWhitespace(sv);
+			if (sv.empty()) throw std::invalid_argument("Empty Newick tree");
 			if (sv[0] == '(') {
 				sv.remove_prefix(1);
 				while (true) {
 					children.emplace_back(make_shared<Node>(sv));
 					Newick::skipWhitespace(sv);
-					if (sv[0] == ',') {
+					if (!sv.empty() && sv[0] == ',') {
 						sv.remove_prefix(1);
 						continue;
 					}
-					else if (sv[0] == ')') {
+					else if (!sv.empty() && sv[0] == ')') {
 						sv.remove_prefix(1);
 						break;
 					}
@@ -413,7 +415,7 @@ namespace DriverHelper {
 				if (!isReal) node->wSupport = 1;
 				else if constexpr (Color::WEIGHTING_BY_SUPPORT) {
 					optional<double> support = Newick::parseSupport(label);
-					if (support) node->wSupport = 1 - (*support - minSupport) / (maxSupport - minSupport);
+					if (support && maxSupport > minSupport) node->wSupport = 1 - (*support - minSupport) / (maxSupport - minSupport);
 					else node->wSupport = 1;
 				}
 				else node->wSupport = 0;
@@ -437,15 +439,27 @@ namespace DriverHelper {
 
 	template<typename DataClass> DataClass read() {
 		ifstream fin(ARG.get<string>("input"));
+		if (!fin.is_open()) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Unable to open input file: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
+		}
 		string line;
 		vector<shared_ptr<Node> > trees;
 		double minSupport = 0.333, maxSupport = 1;
 		while (getline(fin, line)) {
 			string_view sv(line);
+			Newick::skipWhitespace(sv);
+			if (sv.empty() || sv.front() == ';') continue;
 			shared_ptr<Node> root(new Node(sv));
 			root->huffman();
 			if constexpr (DataClass::ParentClass::WEIGHTING_BY_SUPPORT) root->minMaxSupport(minSupport, maxSupport);
 			trees.push_back(root);
+		}
+		if (trees.empty()) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: No valid Newick trees found in input file: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
 		}
 		if (minSupport < 0.33) minSupport = 0;
 		if (maxSupport > 2) {

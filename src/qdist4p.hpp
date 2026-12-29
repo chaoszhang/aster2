@@ -327,8 +327,17 @@ namespace DriverHelper {
 		DataClass data;
 		data.multiplier = multiplier;
 		ifstream fin(ARG.get<string>("input"));
-		int nTaxa;
-		fin >> nTaxa;
+		if (!fin.is_open()) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Unable to open input file: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
+		}
+		int nTaxa = 0;
+		if (!(fin >> nTaxa) || nTaxa <= 0) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Invalid taxon count in distance matrix: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
+		}
 		data.nTaxa = nTaxa;
 		data.dist.resize(nTaxa);
 		for (int i = 0; i < nTaxa; ++i) {
