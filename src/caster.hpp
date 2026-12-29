@@ -40,7 +40,86 @@ template<typename cnt_taxon_type = unsigned char, typename cnt_type = unsigned s
 
 ChangeLog logColor("Color",
 	"2026-02-02", "Chao Zhang", "Supporting quadripartiton", "minor",
-	"2026-12-29", "Chao Zhang", "Hoist F84 weights and select counter type from a single alignment scan", "patch");
+	"2026-12-29", "Chao Zhang", "Hoist F84 weights and select counter type from a single alignment scan", "patch",
+	"2026-12-29", "Chao Zhang", "Pack bool taxon counts 4 bits per array in VecArr4", "patch");
+namespace detail {
+
+template<typename T>
+class VecArr4 : public vector<array<T, 4> > {
+public:
+	using vector<array<T, 4> >::vector;
+};
+
+template<>
+class VecArr4<bool> {
+	vector<char> bytes; // 2 entries per byte, 4 bits each: entry 2k -> low nibble, entry 2k+1 -> high nibble
+	size_t nEntries = 0;
+
+	static unsigned char nibble(char byte, unsigned shift) noexcept {
+		return (static_cast<unsigned char>(byte) >> shift) & 0x0Fu;
+	}
+	static void setNibble(char& byte, unsigned shift, unsigned char value) noexcept {
+		byte = static_cast<char>((static_cast<unsigned char>(byte) & ~(0x0Fu << shift)) | ((value & 0x0Fu) << shift));
+	}
+public:
+	struct Arr4 {
+		char& bits;
+		unsigned shift;
+		struct BitRef {
+			char& bits;
+			unsigned offset;
+			operator bool() const noexcept { return (static_cast<unsigned char>(bits) >> offset) & 1u; }
+			BitRef& operator=(bool value) noexcept {
+				unsigned char b = static_cast<unsigned char>(bits);
+				bits = static_cast<char>(value ? (b | (1u << offset)) : (b & ~(1u << offset)));
+				return *this;
+			}
+			BitRef& operator+=(int value) noexcept {
+				if (value > 0) *this = true;
+				else if (value < 0) *this = false;
+				return *this;
+			}
+		};
+		Arr4(char& b, unsigned s) noexcept : bits(b), shift(s) {}
+		BitRef operator[](size_t i) noexcept { return BitRef{bits, shift + static_cast<unsigned>(i)}; }
+	};
+	struct ConstArr4 {
+		char const& bits;
+		unsigned shift;
+		ConstArr4(char const& b, unsigned s) noexcept : bits(b), shift(s) {}
+		bool operator[](size_t i) const noexcept { return (static_cast<unsigned char>(bits) >> (shift + static_cast<unsigned>(i))) & 1u; }
+	};
+
+	VecArr4() = default;
+	explicit VecArr4(size_t n) : bytes((n + 1) / 2, 0), nEntries(n) {}
+	VecArr4(VecArr4 const&) = default;
+	VecArr4(VecArr4&&) noexcept = default;
+	VecArr4& operator=(VecArr4 const&) = default;
+	VecArr4& operator=(VecArr4&&) noexcept = default;
+
+	size_t size() const noexcept { return nEntries; }
+	bool empty() const noexcept { return nEntries == 0; }
+
+	void resize(size_t n) {
+		size_t const newBytes = (n + 1) / 2;
+		bytes.resize(newBytes, 0);
+		if ((n & 1u) && !bytes.empty()) bytes.back() = static_cast<char>(static_cast<unsigned char>(bytes.back()) & 0x0Fu);
+		nEntries = n;
+	}
+	void resize(size_t n, VecArr4 const& value) {
+		size_t const old = nEntries;
+		resize(n);
+		for (size_t i = old; i < n; i++)
+			setNibble(bytes[i >> 1], (i & 1u) ? 4u : 0u,
+				i < value.nEntries ? nibble(value.bytes[i >> 1], (i & 1u) ? 4u : 0u) : 0);
+	}
+
+	Arr4 operator[](size_t i) noexcept { return Arr4(bytes[i >> 1], (i & 1u) ? 4u : 0u); }
+	ConstArr4 operator[](size_t i) const noexcept { return ConstArr4(bytes[i >> 1], (i & 1u) ? 4u : 0u); }
+};
+
+} // namespace detail
+
 
 template<STEPWISE_COLOR_ATTRIBUTES Attributes> class Color{
 public:
@@ -59,7 +138,7 @@ public:
 		struct Element{
 			index_t iGenomePosBegin = 0;
 			index_t nPos = 0;
-			vector<vector<array<cnt_taxon_t, 4> > > cnts; // cnts[iRow][iPos][iNucleotide] -> count
+			vector<detail::VecArr4<cnt_taxon_t> > cnts; // cnts[iRow][iPos][iNucleotide] -> count
 			vector<index_t> taxon2row; // taxon2row[iTaxon] -> iRow in cnts
 			array<score_t, 4> eqFreqs{}; // eqFreqs[iNucleotide]
 
@@ -305,7 +384,7 @@ template<typename DataClass> DataClass populateFromScan(string const& file, Alig
 			typename DataClass::Element element;
 			element.iGenomePosBegin = sharedConstData.nGenomePos;
 			element.nPos = meta.sites[i].size();
-			element.cnts.resize(meta.taxon2row.size(), vector<array<typename DataClass::ParentClass::cnt_taxon_t, 4> >(element.nPos));
+			element.cnts.resize(meta.taxon2row.size(), detail::VecArr4<typename DataClass::ParentClass::cnt_taxon_t>(element.nPos));
 			element.taxon2row.resize(common::taxonName2ID.nTaxa(), -1);
 			element.eqFreqs = meta.eqfreq[i];
 			sharedConstData.elements.push_back(std::move(element));
@@ -338,6 +417,8 @@ template<typename DataClass> DataClass read() {
 
 	string const& file = ARG.get<string>("input");
 	AlignmentScanSummary summary = scanAlignments(file);
+	if (std::same_as<cnt_taxon_t, bool> && summary.globalMaxSpeciesman >= 2)
+		throw std::logic_error("Incompatible cnt_taxon_t");
 	if (std::same_as<cnt_taxon_t, unsigned char> && summary.globalMaxSpeciesman >= 256)
 		throw std::logic_error("Incompatible cnt_taxon_t");
 	if (std::same_as<cnt_t, unsigned char> && summary.globalMaxTotalSpeciesmen >= 256)
@@ -358,11 +439,16 @@ template<typename DataClasses> DataClasses readAuto() {
 		err.log() << "More than 65535 haploid genomes detected! Please ask the author for a 32-bit build." << std::endl;
 		exit(-1);
 	}
+	if (summary.globalMaxSpeciesman < 2) {
+		if (summary.globalMaxTotalSpeciesmen < 256)
+			return populateFromScan<std::variant_alternative_t<0, DataClasses> >(file, summary);
+		return populateFromScan<std::variant_alternative_t<2, DataClasses> >(file, summary);
+	}
 	if (summary.globalMaxTotalSpeciesmen < 256)
-		return populateFromScan<std::variant_alternative_t<0, DataClasses> >(file, summary);
-	if (summary.globalMaxSpeciesman < 256)
 		return populateFromScan<std::variant_alternative_t<1, DataClasses> >(file, summary);
-	return populateFromScan<std::variant_alternative_t<2, DataClasses> >(file, summary);
+	if (summary.globalMaxSpeciesman < 256)
+		return populateFromScan<std::variant_alternative_t<3, DataClasses> >(file, summary);
+	return populateFromScan<std::variant_alternative_t<4, DataClasses> >(file, summary);
 }
 
 };
@@ -376,9 +462,11 @@ template<bool> class Driver : public common::LogInfo
 	using string = std::string;
 
 public:
-	// Note: sizeof(std::array<bool, 4>) == sizeof(std::array<unsigned char, 4>) == 4, so bool variants save 0 bytes.
+	// VecArr4<bool> stores each 4-count array in 4 bits (half a byte), so bool variants use 1/8 the cnts memory of unsigned char.
 	using DataClasses = std::variant<
+		typename Color<StepwiseColorDefaultAttributes<bool, unsigned char> >::SharedConstData,
 		typename Color<StepwiseColorDefaultAttributes<unsigned char, unsigned char> >::SharedConstData,
+		typename Color<StepwiseColorDefaultAttributes<bool, unsigned short> >::SharedConstData,
 		typename Color<StepwiseColorDefaultAttributes<unsigned char, unsigned short> >::SharedConstData,
 		typename Color<StepwiseColorDefaultAttributes<unsigned short, unsigned short> >::SharedConstData>;
 	using BranchAnnotations = branch_annotation::BranchAnnotations<quadripartition_support::BA_QS, quadripartition_support::BA_LBB, quadripartition_support_spr44::BA_SBB, quadripartition_support::BA_CU_CASTER>;
