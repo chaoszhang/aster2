@@ -23,7 +23,7 @@ template<class Attributes> concept STEPWISE_COLOR_ATTRIBUTES = requires
 };
 
 template<typename score_type, bool wSupport, bool wLength> struct StepwiseColorDefaultAttributes {
-	using index_t = long long;
+	using index_t = int;
 	using score_t = score_type;
 	using support_t = std::conditional_t<wSupport, score_t, bool>;
 	using length_t = std::conditional_t<wLength, score_t, bool>;
@@ -37,7 +37,8 @@ template<typename score_type, bool wSupport, bool wLength> struct StepwiseColorD
 ChangeLog logColor("Color",
 	"2026-03-30", "Chao Zhang", "Bug fix in resolving polytomies", "patch",
 	"2026-11-17", "Chao Zhang", "Bug fix for missing taxa", "patch",
-	"2026-12-29", "Chao Zhang", "Fix Newick blank lines, file open checks, and support range guard", "patch");
+	"2026-12-29", "Chao Zhang", "Fix Newick blank lines, file open checks, and support range guard", "patch",
+	"2026-12-29", "Chao Zhang", "Narrow node index to int, lazily allocate quad nodes, free input trees on convert", "patch");
 
 template<STEPWISE_COLOR_ATTRIBUTES Attributes> class Color {
 public:
@@ -109,7 +110,6 @@ public:
 			}
 			index_t iNode = nodes.size();
 			nodes.emplace_back();
-			qnodes.emplace_back();
 			Node& node = nodes.back();
 			node.wSupport = sNode.wSupport;
 			node.wLength = sNode.wLength;
@@ -129,97 +129,97 @@ public:
 			build(*element.root);
 		}
 
-		void update(index_t iNode, bool quadMode) noexcept {
-			if (iNode == -1) return;
+		template<bool quadMode> void update(index_t iNode) noexcept {
+			for (; iNode != -1; iNode = nodes[iNode].parent) {
+				Node& w = nodes[iNode];
+				Node& u = nodes[w.lc];
+				Node& v = nodes[w.rc];
 
-			Node& w = nodes[iNode];
-			Node& u = nodes[w.lc];
-			Node& v = nodes[w.rc];
+				length_t wLength = w.wLength;
+				support_t wSupport = w.wSupport;
 
-			length_t wLength = w.wLength;
-			support_t wSupport = w.wSupport;
+				w.x = (u.x + v.x) * wLength;
+				w.y = (u.y + v.y) * wLength;
+				w.z = (u.z + v.z) * wLength;
 
-			w.x = (u.x + v.x) * wLength;
-			w.y = (u.y + v.y) * wLength;
-			w.z = (u.z + v.z) * wLength;
+				w.x2a = u.x2a + v.x2a + u.x * v.x;
+				w.y2a = u.y2a + v.y2a + u.y * v.y;
+				w.z2a = u.z2a + v.z2a + u.z * v.z;
+				w.xya = u.xya + v.xya + u.x * v.y + u.y * v.x;
+				w.xza = u.xza + v.xza + u.x * v.z + u.z * v.x;
+				w.yza = u.yza + v.yza + u.y * v.z + u.z * v.y;
 
-			w.x2a = u.x2a + v.x2a + u.x * v.x;
-			w.y2a = u.y2a + v.y2a + u.y * v.y;
-			w.z2a = u.z2a + v.z2a + u.z * v.z;
-			w.xya = u.xya + v.xya + u.x * v.y + u.y * v.x;
-			w.xza = u.xza + v.xza + u.x * v.z + u.z * v.x;
-			w.yza = u.yza + v.yza + u.y * v.z + u.z * v.y;
+				w.x2b = (u.x2b + v.x2b + u.x * v.x) * wSupport;
+				w.y2b = (u.y2b + v.y2b + u.y * v.y) * wSupport;
+				w.z2b = (u.z2b + v.z2b + u.z * v.z) * wSupport;
+				w.xyb = (u.xyb + v.xyb + u.x * v.y + u.y * v.x) * wSupport;
+				w.xzb = (u.xzb + v.xzb + u.x * v.z + u.z * v.x) * wSupport;
+				w.yzb = (u.yzb + v.yzb + u.y * v.z + u.z * v.y) * wSupport;
 
-			w.x2b = (u.x2b + v.x2b + u.x * v.x) * wSupport;
-			w.y2b = (u.y2b + v.y2b + u.y * v.y) * wSupport;
-			w.z2b = (u.z2b + v.z2b + u.z * v.z) * wSupport;
-			w.xyb = (u.xyb + v.xyb + u.x * v.y + u.y * v.x) * wSupport;
-			w.xzb = (u.xzb + v.xzb + u.x * v.z + u.z * v.x) * wSupport;
-			w.yzb = (u.yzb + v.yzb + u.y * v.z + u.z * v.y) * wSupport;
+				w.tx = (u.tx + v.tx + u.y * (v.z2a - v.z2b) + (u.z2a - u.z2b) * v.y + u.z * (v.y2a - v.y2b) + (u.y2a - u.y2b) * v.z) * wLength;
+				w.ty = (u.ty + v.ty + u.x * (v.z2a - v.z2b) + (u.z2a - u.z2b) * v.x + u.z * (v.x2a - v.x2b) + (u.x2a - u.x2b) * v.z) * wLength;
+				w.tz = (u.tz + v.tz + u.x * (v.y2a - v.y2b) + (u.y2a - u.y2b) * v.x + u.y * (v.x2a - v.x2b) + (u.x2a - u.x2b) * v.y) * wLength;
 
-			w.tx = (u.tx + v.tx + u.y * (v.z2a - v.z2b) + (u.z2a - u.z2b) * v.y + u.z * (v.y2a - v.y2b) + (u.y2a - u.y2b) * v.z) * wLength;
-			w.ty = (u.ty + v.ty + u.x * (v.z2a - v.z2b) + (u.z2a - u.z2b) * v.x + u.z * (v.x2a - v.x2b) + (u.x2a - u.x2b) * v.z) * wLength;
-			w.tz = (u.tz + v.tz + u.x * (v.y2a - v.y2b) + (u.y2a - u.y2b) * v.x + u.y * (v.x2a - v.x2b) + (u.x2a - u.x2b) * v.y) * wLength;
+				w.score = u.x * v.tx + u.y * v.ty + u.z * v.tz + v.x * u.tx + v.y * u.ty + v.z * u.tz
+					+ u.x2a * v.yza - u.x2b * v.yzb
+					+ u.y2a * v.xza - u.y2b * v.xzb
+					+ u.z2a * v.xya - u.z2b * v.xyb
+					+ u.score + v.score;
 
-			w.score = u.x * v.tx + u.y * v.ty + u.z * v.tz + v.x * u.tx + v.y * u.ty + v.z * u.tz
-				+ u.x2a * v.yza - u.x2b * v.yzb
-				+ u.y2a * v.xza - u.y2b * v.xzb
-				+ u.z2a * v.xya - u.z2b * v.xyb
-				+ u.score + v.score;
+				if constexpr (quadMode) {
+					QNode& W = qnodes[iNode];
+					QNode& U = qnodes[w.lc];
+					QNode& V = qnodes[w.rc];
 
-			if (quadMode) {
-				QNode& W = qnodes[iNode];
-				QNode& U = qnodes[w.lc];
-				QNode& V = qnodes[w.rc];
+					W.w = (U.w + V.w) * wLength;
 
-				W.w = (U.w + V.w) * wLength;
+					W.xwa = U.xwa + V.xwa + u.x * V.w + U.w * v.x;
+					W.ywa = U.ywa + V.ywa + u.y * V.w + U.w * v.y;
+					W.zwa = U.zwa + V.zwa + u.z * V.w + U.w * v.z;
 
-				W.xwa = U.xwa + V.xwa + u.x * V.w + U.w * v.x;
-				W.ywa = U.ywa + V.ywa + u.y * V.w + U.w * v.y;
-				W.zwa = U.zwa + V.zwa + u.z * V.w + U.w * v.z;
+					W.xwb = (U.xwb + V.xwb + u.x * V.w + U.w * v.x) * wSupport;
+					W.ywb = (U.ywb + V.ywb + u.y * V.w + U.w * v.y) * wSupport;
+					W.zwb = (U.zwb + V.zwb + u.z * V.w + U.w * v.z) * wSupport;
 
-				W.xwb = (U.xwb + V.xwb + u.x * V.w + U.w * v.x) * wSupport;
-				W.ywb = (U.ywb + V.ywb + u.y * V.w + U.w * v.y) * wSupport;
-				W.zwb = (U.zwb + V.zwb + u.z * V.w + U.w * v.z) * wSupport;
+					W.y_zw = (U.y_zw + V.y_zw + u.y * (V.zwa - V.zwb) + (U.zwa - U.zwb) * v.y) * wLength;
+					W.x_zw = (U.x_zw + V.x_zw + u.x * (V.zwa - V.zwb) + (U.zwa - U.zwb) * v.x) * wLength;
+					W.xy_w = (U.xy_w + V.xy_w + U.w * (v.xya - v.xyb) + (u.xya - u.xyb) * V.w) * wLength;
+					W.xy_z = (U.xy_z + V.xy_z + u.z * (v.xya - v.xyb) + (u.xya - u.xyb) * v.z) * wLength;
+					W.xy_zw = U.xy_zw + V.xy_zw + u.xya * V.zwa - u.xyb * V.zwb + U.zwa * v.xya - U.zwb * v.xyb
+						+ u.x * V.y_zw + U.y_zw * v.x
+						+ u.y * V.x_zw + U.x_zw * v.y
+						+ u.z * V.xy_w + U.xy_w * v.z
+						+ U.w * V.xy_z + U.xy_z * V.w;
 
-				W.y_zw = (U.y_zw + V.y_zw + u.y * (V.zwa - V.zwb) + (U.zwa - U.zwb) * v.y) * wLength;
-				W.x_zw = (U.x_zw + V.x_zw + u.x * (V.zwa - V.zwb) + (U.zwa - U.zwb) * v.x) * wLength;
-				W.xy_w = (U.xy_w + V.xy_w + U.w * (v.xya - v.xyb) + (u.xya - u.xyb) * V.w) * wLength;
-				W.xy_z = (U.xy_z + V.xy_z + u.z * (v.xya - v.xyb) + (u.xya - u.xyb) * v.z) * wLength;
-				W.xy_zw = U.xy_zw + V.xy_zw + u.xya * V.zwa - u.xyb * V.zwb + U.zwa * v.xya - U.zwb * v.xyb
-					+ u.x * V.y_zw + U.y_zw * v.x
-					+ u.y * V.x_zw + U.x_zw * v.y
-					+ u.z * V.xy_w + U.xy_w * v.z
-					+ U.w * V.xy_z + U.xy_z * V.w;
+					W.z_yw = (U.z_yw + V.z_yw + u.z * (V.ywa - V.ywb) + (U.ywa - U.ywb) * v.z) * wLength;
+					W.x_yw = (U.x_yw + V.x_yw + u.x * (V.ywa - V.ywb) + (U.ywa - U.ywb) * v.x) * wLength;
+					W.xz_w = (U.xz_w + V.xz_w + U.w * (v.xza - v.xzb) + (u.xza - u.xzb) * V.w) * wLength;
+					W.xz_y = (U.xz_y + V.xz_y + u.y * (v.xza - v.xzb) + (u.xza - u.xzb) * v.y) * wLength;
+					W.xz_yw = U.xz_yw + V.xz_yw + u.xza * V.ywa - u.xzb * V.ywb + U.ywa * v.xza - U.ywb * v.xzb
+						+ u.x * V.z_yw + U.z_yw * v.x
+						+ u.z * V.x_yw + U.x_yw * v.z
+						+ u.y * V.xz_w + U.xz_w * v.y
+						+ U.w * V.xz_y + U.xz_y * V.w;
 
-				W.z_yw = (U.z_yw + V.z_yw + u.z * (V.ywa - V.ywb) + (U.ywa - U.ywb) * v.z) * wLength;
-				W.x_yw = (U.x_yw + V.x_yw + u.x * (V.ywa - V.ywb) + (U.ywa - U.ywb) * v.x) * wLength;
-				W.xz_w = (U.xz_w + V.xz_w + U.w * (v.xza - v.xzb) + (u.xza - u.xzb) * V.w) * wLength;
-				W.xz_y = (U.xz_y + V.xz_y + u.y * (v.xza - v.xzb) + (u.xza - u.xzb) * v.y) * wLength;
-				W.xz_yw = U.xz_yw + V.xz_yw + u.xza * V.ywa - u.xzb * V.ywb + U.ywa * v.xza - U.ywb * v.xzb
-					+ u.x * V.z_yw + U.z_yw * v.x
-					+ u.z * V.x_yw + U.x_yw * v.z
-					+ u.y * V.xz_w + U.xz_w * v.y
-					+ U.w * V.xz_y + U.xz_y * V.w;
-
-				W.w_yz = (U.w_yz + V.w_yz + U.w * (v.yza - v.yzb) + (u.yza - u.yzb) * V.w) * wLength;
-				W.x_yz = (U.x_yz + V.x_yz + u.x * (v.yza - v.yzb) + (u.yza - u.yzb) * v.x) * wLength;
-				W.xw_z = (U.xw_z + V.xw_z + u.z * (V.xwa - V.xwb) + (U.xwa - U.xwb) * v.z) * wLength;
-				W.xw_y = (U.xw_y + V.xw_y + u.y * (V.xwa - V.xwb) + (U.xwa - U.xwb) * v.y) * wLength;
-				W.xw_yz = U.xw_yz + V.xw_yz + U.xwa * v.yza - U.xwb * v.yzb + u.yza * V.xwa - u.yzb * V.xwb
-					+ u.x * V.w_yz + U.w_yz * v.x
-					+ U.w * V.x_yz + U.x_yz * V.w
-					+ u.y * V.xw_z + U.xw_z * v.y
-					+ u.z * V.xw_y + U.xw_y * v.z;
+					W.w_yz = (U.w_yz + V.w_yz + U.w * (v.yza - v.yzb) + (u.yza - u.yzb) * V.w) * wLength;
+					W.x_yz = (U.x_yz + V.x_yz + u.x * (v.yza - v.yzb) + (u.yza - u.yzb) * v.x) * wLength;
+					W.xw_z = (U.xw_z + V.xw_z + u.z * (V.xwa - V.xwb) + (U.xwa - U.xwb) * v.z) * wLength;
+					W.xw_y = (U.xw_y + V.xw_y + u.y * (V.xwa - V.xwb) + (U.xwa - U.xwb) * v.y) * wLength;
+					W.xw_yz = U.xw_yz + V.xw_yz + U.xwa * v.yza - U.xwb * v.yzb + u.yza * V.xwa - u.yzb * V.xwb
+						+ u.x * V.w_yz + U.w_yz * v.x
+						+ U.w * V.x_yz + U.x_yz * V.w
+						+ u.y * V.xw_z + U.xw_z * v.y
+						+ u.z * V.xw_y + U.xw_y * v.z;
+				}
 			}
-
-			update(w.parent, quadMode);
 		}
 	};
 
 	void recursiveUpdate(size_t iElement, index_t iNode) noexcept {
-		trees[iElement].update(iNode, quadMode);
-		scores[iElement] = trees[iElement].nodes.back().score;
+		Tree& tree = trees[iElement];
+		if (quadMode && tree.qnodes.size() == tree.nodes.size()) tree.template update<true>(iNode);
+		else tree.template update<false>(iNode);
+		scores[iElement] = tree.nodes.back().score;
 	}
 
 	vector<Tree> trees;
@@ -228,6 +228,7 @@ public:
 
 public:
 	Color(SharedConstData const& data) noexcept : scores(data.nElements()) {
+		trees.reserve(data.nElements());
 		for (auto const& element : data.elements) {
 			trees.emplace_back(element, data.nTaxa);
 		}
@@ -243,7 +244,10 @@ public:
 		if (iColor == 0) node.x += wLength;
 		if (iColor == 1) node.y += wLength;
 		if (iColor == 2) node.z += wLength;
-		if (iColor == 3) tree.qnodes[iNode].w += wLength;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w += wLength;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
@@ -257,7 +261,10 @@ public:
 		if (iColor == 0) node.x -= wLength;
 		if (iColor == 1) node.y -= wLength;
 		if (iColor == 2) node.z -= wLength;
-		if (iColor == 3) tree.qnodes[iNode].w -= wLength;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w -= wLength;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
@@ -271,22 +278,38 @@ public:
 		if (iColor == 0) node.x -= wLength;
 		if (iColor == 1) node.y -= wLength;
 		if (iColor == 2) node.z -= wLength;
-		if (iColor == 3) tree.qnodes[iNode].w -= wLength;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w -= wLength;
+		}
 		if (jColor == 0) node.x += wLength;
 		if (jColor == 1) node.y += wLength;
 		if (jColor == 2) node.z += wLength;
-		if (jColor == 3) tree.qnodes[iNode].w += wLength;
+		if (jColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w += wLength;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
 	score_t elementScore(size_t iElement) const noexcept { return scores[iElement]; }
 
 	array<score_t, 3> elementQuadripartitionScores(size_t iElement) const noexcept {
+		if (trees[iElement].qnodes.empty()) return { ZERO, ZERO, ZERO };
 		typename Tree::QNode const& qnode = trees[iElement].qnodes.back();
 		return { qnode.xy_zw, qnode.xz_yw, qnode.xw_yz };
 	}
 
-	void setQuadripartitionMode(bool mode) noexcept { quadMode = mode; }
+	void setQuadripartitionMode(bool mode) noexcept {
+		if (quadMode == mode) return;
+		quadMode = mode;
+		if (mode) {
+			for (Tree& tree : trees) tree.qnodes.assign(tree.nodes.size(), typename Tree::QNode{});
+		}
+		else {
+			for (Tree& tree : trees) vector<typename Tree::QNode>().swap(tree.qnodes);
+		}
+	}
 };
 
 namespace DriverHelper {
@@ -474,9 +497,11 @@ namespace DriverHelper {
 
 		DataClass data;
 		data.nTaxa = common::taxonName2ID.nTaxa();
+		data.elements.reserve(trees.size());
 		for (auto& tree : trees) {
 			data.elements.emplace_back();
 			data.elements.back().root.reset(tree->convert<typename DataClass::ParentClass>(minSupport, maxSupport));
+			tree.reset();
 		}
 		return data;
 	}

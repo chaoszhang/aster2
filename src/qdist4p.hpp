@@ -123,10 +123,6 @@ public:
 			swy += sumY;
 			swz += sumZ;
 		}
-		sumX = listSum(X, iTaxon);
-		sumY = listSum(Y, iTaxon);
-		sumZ = listSum(Z, iTaxon);
-		sumW = listSum(W, iTaxon);
 	}
 
 	void elementClearTaxonColor(size_t iElement, size_t iTaxon, size_t iColor) noexcept {
@@ -170,10 +166,6 @@ public:
 			swy -= sumY;
 			swz -= sumZ;
 		}
-		sumX = listSum(X, iTaxon);
-		sumY = listSum(Y, iTaxon);
-		sumZ = listSum(Z, iTaxon);
-		sumW = listSum(W, iTaxon);
 	}
 	
 	void elementClearAndSetTaxonColor(size_t iElement, size_t iTaxon, size_t iColor, size_t jColor) noexcept {

@@ -19,7 +19,8 @@ template<NonVoid score_t> struct Instruction{
 
 ChangeLog logTask("Task",
 	"2026-02-12", "Chao Zhang", "Reorder executions for better cache hits", "patch",
-	"2026-12-29", "Chao Zhang", "Clamp thread count to at least one", "patch");
+	"2026-12-29", "Chao Zhang", "Clamp thread count to at least one", "patch",
+	"2026-12-29", "Chao Zhang", "Replace busy-wait with atomic wait/notify", "patch");
 
 template<NonVoid score_t, std::ranges::range Range> struct Task{
 	Instruction<score_t> const *const instr;
@@ -87,16 +88,21 @@ public:
 private:
 	struct Block{
 		std::unique_ptr<Scheduler<score_t> > scheduler;
-		std::atomic<size_t> readyCnt;
-		std::atomic<bool> dataReady;
+		size_t nWorkers = 0;
+		std::atomic<size_t> readyCnt{0};
+		std::atomic<bool> dataReady{false};
+		std::atomic<bool> allDone{false};
 		std::shared_ptr<Block> next;
 	};
 	
 	static void work(std::shared_ptr<Block> block, size_t iThread) noexcept{
 		while(block.get() != nullptr){
-			while(!block->dataReady);
+			block->dataReady.wait(false, std::memory_order_acquire);
 			if (block->scheduler.get() != nullptr) (*block->scheduler)(iThread);
-			block->readyCnt++;
+			if (block->nWorkers > 0 && block->readyCnt.fetch_add(1, std::memory_order_acq_rel) + 1 == block->nWorkers) {
+				block->allDone.store(true, std::memory_order_release);
+				block->allDone.notify_one();
+			}
 			block = block->next;
 		}
 	}
@@ -113,19 +119,22 @@ public:
 	}
 	
 	~ThreadPool() noexcept{
-		block->dataReady = true;
+		block->dataReady.store(true, std::memory_order_release);
+		block->dataReady.notify_all();
 		for (std::thread &thread : threads){
 			thread.join();
 		}
 	}
 	
 	vector<score_t> operator()(Instruction<score_t> const &instr) noexcept{
-		if (nThreads == 1) return Task<score_t, std::ranges::iota_view<size_t, size_t> >(&instr, iota(iElementBegin, iElementEnd))();
+		if (nThreads <= 1) return Task<score_t, std::ranges::iota_view<size_t, size_t> >(&instr, iota(iElementBegin, iElementEnd))();
 		block->scheduler.reset(new Scheduler<score_t>(&instr, nThreads, iElementBegin, iElementEnd));
 		block->next.reset(new Block);
-		block->dataReady = true;
+		block->nWorkers = nThreads - 1;
+		block->dataReady.store(true, std::memory_order_release);
+		block->dataReady.notify_all();
 		if (block->scheduler.get() != nullptr) (*block->scheduler)(0);
-		while (block->readyCnt < nThreads - 1);
+		block->allDone.wait(false, std::memory_order_acquire);
 		vector<vector<score_t> > results = block->scheduler->getResults();
 		vector<score_t> res;
 		for (size_t iReduce : iota((size_t) 0, instr.reduceFuncs.size())){
