@@ -571,10 +571,12 @@ namespace spr44_algorithm {
 				final_ans.clear();
 				final_ans = regraft<SPR44>(tree, tree.root()->leftChild(), annotator);
 				final_ans = regraft<SPR44>(tree, tree.root()->rightChild(), annotator);
+				if (final_ans.empty()) return { ZERO, nullptr, nullptr, false };
 				auto it = std::max_element(
 					final_ans.begin(),
 					final_ans.end(),
 					[](auto const& a, auto const& b) {
+						if (std::get<3>(a) != std::get<3>(b)) return !std::get<3>(a);
 						return std::get<0>(a) < std::get<0>(b);
 					}
 				);
@@ -619,7 +621,7 @@ namespace spr44_algorithm {
 			Tree::Node* nodeprune = get<2>(result);
 			Tree::Node* noderegraft = get<1>(result);
 
-			if (get<3>(result)) {
+			if (get<3>(result) && get<0>(result) > EPSILON) {
 				Tree sub = nodeprune->pruneAbove();
 				noderegraft->regraftAbove(sub);
 			}

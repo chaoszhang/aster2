@@ -107,7 +107,7 @@ public:
 				if (subtrees.contains(backboneBranch)) continue;
 				
 				v2log.log() << "Building the per branch subtree where " << common::taxonName2ID[iTaxon] << " was placed..." << endl;
-				Tree subtree = backbone.deepCopy();
+				Tree subtree = backbone;
 				vector<size_t> const& taxa2place = subtreeTaxa[backboneBranch];
 				Tree::Node *branch, *sister;
 				std::unordered_set<Tree::Node*> badBranches;
@@ -153,7 +153,7 @@ public:
 					else placedBranch->emplaceAbove(Tree::LEAF_ID, jTaxon);
 					subtree.displaySimpleNewick(v4log.log()) << endl;
 				}
-				subtrees[backboneBranch] = {subtree, branch, sister};
+				subtrees[backboneBranch] = std::make_tuple(std::move(subtree), branch, sister);
 			}
 			v1log.log() << "Merging per branch subtrees..." << endl;
 			for (auto const& element : subtrees) {
@@ -272,8 +272,7 @@ public:
 		}
 
 		Tree operator()(Color& color, ThreadPool& threadpool) {
-			Tree tree;
-			return (*this)(color, threadpool, tree, p.taxa);
+			return (*this)(color, threadpool, Tree());
 		}
 	};
 
@@ -325,16 +324,15 @@ public:
 
 		TPx_X(Prereq const& req) : p(req) {}
 
-		Tree operator()(Color& color, Tree& tree) {
+		Tree operator()(Color& color, Tree tree) {
 			TPx tp(p.tp);
 			X x(p.x);
 			auto threadpool = tp();
-			return x(color, *threadpool, tree);
+			return x(color, *threadpool, std::move(tree));
 		}
 
 		Tree operator()(Color& color) {
-			Tree tree;
-			return (*this)(color, tree);
+			return (*this)(color, Tree());
 		}
 	};
 
@@ -425,7 +423,7 @@ public:
 
 		ST(Prereq const& req) : p(req) {}
 
-		Tree operator()(Color& color, ThreadPool& threadpool, Tree& tree) {
+		Tree operator()(Color& color, ThreadPool& threadpool, Tree tree) {
 			Placement placement(color, threadpool, tree, p.verbose);
 			score_t score = placement.scoreTree();
 			placement.log() << "Score: " <<std::setprecision(12) << score << endl;
@@ -445,14 +443,15 @@ public:
 
 		TPx_Sequential_X(Prereq const& req) : p(req) {}
 
-		vector<Tree> operator()(Color& color, vector<Tree>& input) {
+		vector<Tree> operator()(Color& color, vector<Tree> input) {
 			TPx tp(p.tp);
 			auto threadpool = tp();
 			vector<Tree> output;
+			output.reserve(input.size());
 			for (Tree& tree : input) {
 				typename X::Prereq xp(p.verbose + 1);
 				X x(xp);
-				output.push_back(x(color, *threadpool, tree));
+				output.push_back(x(color, *threadpool, std::move(tree)));
 			}
 			return output;
 		}
@@ -490,12 +489,12 @@ public:
 			for (Tree& tree : trees) {
 				typename ST::Prereq stp(p.verbose + 1);
 				ST st(stp);
-				cdp.addTree(st(color, *threadpool, tree));
+				cdp.addTree(st(color, *threadpool, std::move(tree)));
 			}
 			typename ST::Prereq stp(p.verbose);
 			ST st(stp);
 			Tree tree = cdp.optimalUnrootedTree(ZERO);
-			return st(color, *threadpool, tree);
+			return st(color, *threadpool, std::move(tree));
 		}
 	};
 
@@ -514,7 +513,7 @@ public:
 
 		NNI(Prereq const& req) : p(req) {}
 
-		Tree operator()(Color& color, ThreadPool3& threadpool, Tree& tree) {
+		Tree operator()(Color& color, ThreadPool3& threadpool, Tree tree) {
 			NNIAlg nni(color, threadpool, tree, p.verbose);
 			nni.log() << "Performing NNI search..." << endl;
 			nni.performNNI();
@@ -554,12 +553,12 @@ public:
 			typename NNI::Prereq nnip(p.verbose);
 			ST st(stp);
 			Tree tree1 = st(color, threadpool, tree);
-			Tree tree2 = tree1.deepCopy();
+			Tree tree2 = tree1;
 			NNI nni(nnip);
-			tree2 = nni(color, threadpool, tree2);
+			tree2 = nni(color, threadpool, std::move(tree2));
 			ST st2(stp);
-			tree2 = st2(color, threadpool, tree2);
-			return { tree1, tree2 };
+			tree2 = st2(color, threadpool, std::move(tree2));
+			return { std::move(tree1), std::move(tree2) };
 		}
 	};
 
@@ -572,7 +571,7 @@ public:
 
 		SPR44(Prereq const& req) : p(req) {}
 
-		Tree operator()(Color& color, ThreadPool3& threadpool, Tree& tree) {
+		Tree operator()(Color& color, ThreadPool3& threadpool, Tree tree) {
 			SPR44Alg spr44(color, threadpool, tree, p.verbose);
 			spr44.log() << "Performing SPR44 search..." << endl;
 			spr44.spr_place();
@@ -612,12 +611,12 @@ public:
 			typename SPR44::Prereq spr44p(p.verbose);
 			ST st(stp);
 			Tree tree3 = st(color, threadpool, tree);
-			Tree tree4 = tree3.deepCopy();
+			Tree tree4 = tree3;
 			SPR44 spr44(spr44p);
-			tree4 = spr44(color, threadpool, tree4);
+			tree4 = spr44(color, threadpool, std::move(tree4));
 			ST st2(stp);
-			tree4 = st2(color, threadpool, tree4);
-			return { tree3, tree4 };
+			tree4 = st2(color, threadpool, std::move(tree4));
+			return { std::move(tree3), std::move(tree4) };
 		}
 	};
 
@@ -654,34 +653,34 @@ public:
 				if (ARG.has("no-two-step") || nTaxa < 200) {
 					typename Parallel_TP_RP::Prereq p = prereq_Parallel_TP_RP(random, nThreads, iElementBegin, iElementEnd, iTreeEnd2 - iTreeBegin2, nTaxa, verbose);
 					Parallel_TP_RP job(p);
-					for (Tree& tree : job(color)) trees.push_back(tree);
+					for (Tree& tree : job(color)) trees.push_back(std::move(tree));
 				}
 				else {
 					typename Parallel_TSP::Prereq p = prereq_Parallel_TSP(random, nThreads, iElementBegin, iElementEnd, iTreeEnd2 - iTreeBegin2, nTaxa, verbose);
 					Parallel_TSP job(p);
-					for (Tree& tree : job(color)) trees.push_back(tree);
+					for (Tree& tree : job(color)) trees.push_back(std::move(tree));
 				}
 			}
 		}
 		typename TP_Sequential_ST::Prereq tp_sq_stp = prereq_TP_Sequential_ST(nThreads, 0, data.nElements(), verbose);
 		typename TP3_Sequential_NNI::Prereq tp3_sq_nnip = prereq_TP3_Sequential_NNI(nThreads, 0, data.nElements(), verbose);
 		TP_Sequential_ST tp_sq_st(tp_sq_stp);
-		vector<Tree> trees2 = tp_sq_st(color, trees);
+		vector<Tree> trees2 = tp_sq_st(color, std::move(trees));
 		for (Tree& tree : trees2) cdp.addTree(tree);
 		TP3_Sequential_NNI tp3_sq_nni(tp3_sq_nnip);
-		vector<Tree> trees3 = tp3_sq_nni(color, trees2);
+		vector<Tree> trees3 = tp3_sq_nni(color, std::move(trees2));
 		TP_Sequential_ST tp_sq_st2(tp_sq_stp);
-		vector<Tree> trees4 = tp_sq_st2(color, trees3);
+		vector<Tree> trees4 = tp_sq_st2(color, std::move(trees3));
 		for (Tree& tree : trees4) cdp.addTree(tree);
 		Tree tree = cdp.optimalUnrootedTree(ZERO);
 		typename TP_ST::Prereq tp_stp = prereq_TP_ST(nThreads, 0, data.nElements(), verbose);
 		TP_ST tp_st(tp_stp);
-		Tree tree2 = tp_st(color, tree);
+		Tree tree2 = tp_st(color, std::move(tree));
 		typename TP3_NNI::Prereq tp3_nnip = prereq_TP3_NNI(nThreads, 0, data.nElements(), verbose);
 		TP3_NNI tp3_nni(tp3_nnip);
-		Tree tree3 = tp3_nni(color, tree2);
+		Tree tree3 = tp3_nni(color, std::move(tree2));
 		TP_ST tp_st2(tp_stp);
-		Tree tree4 = tp_st2(color, tree2);
+		Tree tree4 = tp_st2(color, std::move(tree3));
 		return tree4;
 	}
 
@@ -720,14 +719,14 @@ public:
 				}
 				typename TP_ST::Prereq tp_stp = prereq_TP_ST(nThreads, 0, data.nElements(), verbose + 1);
 				TP_ST tp_st(tp_stp);
-				Tree tree2 = tp_st(color, tree);
+				Tree tree2 = tp_st(color, std::move(tree));
 				cdp.addTree(tree2);
 				if constexpr (nni_algorithm::NNI_ALGORITHM<NNIAlg>) {
 					typename TP3_NNI::Prereq tp3_nnip = prereq_TP3_NNI(nThreads, 0, data.nElements(), verbose + 1);
 					TP3_NNI tp3_nni(tp3_nnip);
-					Tree tree3 = tp3_nni(color, tree2);
+					Tree tree3 = tp3_nni(color, std::move(tree2));
 					TP_ST tp_st2(tp_stp);
-					Tree tree4 = tp_st2(color, tree3);
+					Tree tree4 = tp_st2(color, std::move(tree3));
 					cdp.addTree(tree4);
 				}
 			}
@@ -736,11 +735,10 @@ public:
 			Tree tree = cdp.optimalUnrootedTree(ZERO);
 			typename TP_ST::Prereq tp_stp = prereq_TP_ST(nThreads, 0, data.nElements(), verbose);
 			TP_ST tp_st(tp_stp);
-			Tree tree2 = tp_st(color, tree);
+			Tree tree2 = tp_st(color, std::move(tree));
 			if constexpr (spr44_algorithm::SPR44_ALGORITHM<SPR44Alg> && nni_algorithm::NNI_ALGORITHM<NNIAlg>) {
 				score_t lastScore = 0.0, newScore = 0.0;
 				int nni_spr = 0;
-				//Tree tree6;
 				do {
 					nni_spr++;
 					lastScore = tree2.get<score_t>(Tree::SCORE);
@@ -749,25 +747,29 @@ public:
 					TP3_NNI tp3_nni(tp3_nnip);
 					Tree tree3 = tp3_nni(color, tree2);
 					TP_ST tp_st2(tp_stp);
-					Tree tree4 = tp_st2(color, tree3);
-					newScore = tree4.get<score_t>(Tree::SCORE);
+					Tree tree4 = tp_st2(color, std::move(tree3));
+					score_t const nniScore = tree4.get<score_t>(Tree::SCORE);
 
 					typename TP3_SPR44::Prereq tp3_spr44p = prereq_TP3_SPR44(nThreads, 0, data.nElements(), verbose);
 					TP3_SPR44 tp3_spr44(tp3_spr44p);
 					Tree tree5 = tp3_spr44(color, tree4);
 					TP_ST tp_st3(tp_stp);
-					Tree tree6 = tp_st3(color, tree5);
-					newScore = tree6.get<score_t>(Tree::SCORE);
-					if (newScore > lastScore + EPSILON) tree2 = tree6;
+					Tree tree6 = tp_st3(color, std::move(tree5));
+					score_t const sprScore = tree6.get<score_t>(Tree::SCORE);
+
+					Tree bestCandidate = std::move(tree4);
+					if (sprScore > nniScore + EPSILON) bestCandidate = std::move(tree6);
+					newScore = bestCandidate.get<score_t>(Tree::SCORE);
+					if (newScore > lastScore + EPSILON) tree2 = std::move(bestCandidate);
 				} while (newScore > lastScore + EPSILON && nni_spr <= 10);
 				return tree2;
 			}
 			else if constexpr (nni_algorithm::NNI_ALGORITHM<NNIAlg>) {
 				typename TP3_NNI::Prereq tp3_nnip = prereq_TP3_NNI(nThreads, 0, data.nElements(), verbose);
 				TP3_NNI tp3_nni(tp3_nnip);
-				Tree tree3 = tp3_nni(color, tree2);
+				Tree tree3 = tp3_nni(color, std::move(tree2));
 				TP_ST tp_st2(tp_stp);
-				Tree tree4 = tp_st2(color, tree3);
+				Tree tree4 = tp_st2(color, std::move(tree3));
 				return tree4;
 			}
 			else return tree2;
@@ -783,7 +785,7 @@ public:
 		Log const vlog(verbose + 2);
 		ThreadPool threadpool(nThreads, 0, nElements);
 		for (Tree& guide : guides) {
-			Tree tree = guide.deepCopy();
+			Tree tree = guide;
 			log.log() << "Adding guide tree to the constrained DP pool:" << endl;
 			tree.displaySimpleNewick(vlog.log() << "Guide tree: ") << endl;
 			std::vector<bool> present(nTaxa, false);

@@ -569,7 +569,8 @@ template<template<typename> typename T, typename... Args> concept ATTRIBUTES_DIS
 
 ChangeLog logAnnotatedBinaryTree("AnnotatedBinaryTree",
 	"2026-02-01", "Chao Zhang", "Add NNI and make left heavy", "patch",
-	"2026-02-02", "Chao Zhang", "Bug fix in prune above and implementation of deep copy", "patch");
+	"2026-02-02", "Chao Zhang", "Bug fix in prune above and implementation of deep copy", "patch",
+	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch");
 
 class AnnotatedBinaryTree : public Attributes{
 public:
@@ -829,7 +830,7 @@ public:
 	};
 	
 private:
-	std::shared_ptr<Node> dummy_root;
+	mutable std::unique_ptr<Node> dummy_root;
 	
 	template<template<typename> typename T, typename... Args> requires ATTRIBUTES_DISPLAYABLE<T, Args...> std::ostream &display(std::ostream &out, T<Args> const &... args) const{
 		out << "[";
@@ -841,6 +842,7 @@ private:
 	}
 	
 	unique_ptr<Node> &rootRef() const{
+		if (!dummy_root) dummy_root.reset(new Node);
 		return dummy_root->lc;
 	}
 
@@ -866,9 +868,36 @@ public:
 		root()->p = dummy_root.get();
 	}
 
-	bool empty() const noexcept{ return !rootRef();}
+	AnnotatedBinaryTree(AnnotatedBinaryTree const& other) noexcept
+		: Attributes(static_cast<Attributes const&>(other)), dummy_root(new Node) {
+		if (!other.empty()) {
+			rootRef().reset(other.root()->deepCopy());
+			root()->p = dummy_root.get();
+		}
+	}
 
-	Node* root() const noexcept{ return rootRef().get(); }
+	AnnotatedBinaryTree(AnnotatedBinaryTree&& other) noexcept
+		: Attributes(std::move(static_cast<Attributes&>(other))), dummy_root(std::move(other.dummy_root)) {}
+
+	AnnotatedBinaryTree& operator=(AnnotatedBinaryTree const& other) noexcept {
+		if (this != &other) {
+			AnnotatedBinaryTree copy(other);
+			*this = std::move(copy);
+		}
+		return *this;
+	}
+
+	AnnotatedBinaryTree& operator=(AnnotatedBinaryTree&& other) noexcept {
+		if (this != &other) {
+			Attributes::operator=(std::move(static_cast<Attributes&>(other)));
+			dummy_root = std::move(other.dummy_root);
+		}
+		return *this;
+	}
+
+	bool empty() const noexcept{ return !dummy_root || !dummy_root->lc; }
+
+	Node* root() const noexcept{ return dummy_root ? dummy_root->lc.get() : nullptr; }
 	
 	template<typename... Args> Node* emplaceRoot(Args... args) noexcept requires requires{ {Node{ std::forward<Args>(args)... } } noexcept; } {
 		if (empty()){
@@ -922,16 +951,8 @@ public:
 		return res;
 	}
 
-	AnnotatedBinaryTree deepCopy() noexcept {
-		AnnotatedBinaryTree copy;
-		Attributes& aThis = *this;
-		Attributes& aCopy = copy;
-		aCopy = aThis;
-		if (!empty()) {
-			copy.rootRef().reset(root()->deepCopy());
-			copy.root()->p = copy.dummy_root.get();
-		};
-		return copy;
+	AnnotatedBinaryTree deepCopy() const noexcept {
+		return *this;
 	}
 };
 
