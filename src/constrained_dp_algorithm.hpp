@@ -11,6 +11,9 @@ using std::vector;
 using std::unordered_map;
 using std::views::iota;
 
+ChangeLog logConstrainedDP("ConstrainedDP",
+	"2026-12-30", "Chao Zhang", "Deduplicate transitions with canonical child hashes", "patch");
+
 template<typename score_t, typename Random> class ConstrainedDP : public common::LogInfo {
 	struct NodeHash {
 		array<size_t, 8> arr;
