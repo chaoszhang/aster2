@@ -49,8 +49,8 @@ private:
 		typename SharedConstData::Element const& cElement = sharedConstData.elements[iElement];
 		Element& element = elements[iElement];
 
-		index_t iType = cElement.alleleType[iTaxon];
-		if (iType == -1 || cElement.nType <= 1) return;
+		index_t iType = (iTaxon < cElement.alleleType.size()) ? cElement.alleleType[iTaxon] : -1;
+		if (iType < 0 || iType >= cElement.nType || cElement.nType <= 1) return;
 		
 		index_t& cnt = element.cnts[iType][iColor];
 		if (cElement.nType == 2) {
@@ -154,25 +154,44 @@ typename Color::SharedConstData read() noexcept {
 		errlog.log() << "Error: Unable to open input file: " << ARG.get<string>("input") << std::endl;
 		exit(-1);
 	}
-	int nTaxa = 0, nElements = 0;
-	if (!(fin >> nTaxa >> nElements) || nTaxa <= 0 || nElements <= 0) {
+	int nRows = 0, nElements = 0;
+	if (!(fin >> nRows >> nElements) || nRows <= 0 || nElements <= 0) {
 		common::LogInfo errlog(-99);
 		errlog.log() << "Error: Invalid header in input file: " << ARG.get<string>("input") << std::endl;
 		exit(-1);
 	}
-	data.elements.resize(nElements);
-	data.nTaxa = nTaxa;
-	for (int iElement = 0; iElement < nElements; ++iElement) {
-		data.elements[iElement].alleleType.resize(nTaxa);
-	}
-	for (int iRow = 0; iRow < nTaxa; ++iRow) {
+	vector<size_t> rowTaxa(nRows);
+	vector<vector<int> > rowAlleles(nRows, vector<int>(nElements, -1));
+	for (int iRow = 0; iRow < nRows; ++iRow) {
 		string TaxonName;
-		fin >> TaxonName;
-		int iTaxon = common::taxonName2ID[TaxonName];
+		if (!(fin >> TaxonName)) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Unexpected EOF while reading row " << iRow << " in: " << ARG.get<string>("input") << std::endl;
+			exit(-1);
+		}
+		rowTaxa[iRow] = common::taxonName2ID[TaxonName];
 		for (int iElement = 0; iElement < nElements; ++iElement) {
-			int alleleType;
-			fin >> alleleType;
-			data.elements[iElement].alleleType[iTaxon] = alleleType;
+			fin >> rowAlleles[iRow][iElement];
+		}
+	}
+	size_t const actualTaxa = common::taxonName2ID.nTaxa();
+	data.elements.resize(nElements);
+	data.nTaxa = actualTaxa;
+	for (int iElement = 0; iElement < nElements; ++iElement) {
+		data.elements[iElement].alleleType.assign(actualTaxa, -1);
+	}
+	vector<bool> seenTaxon(actualTaxa, false);
+	for (int iRow = 0; iRow < nRows; ++iRow) {
+		size_t const iTaxon = rowTaxa[iRow];
+		if (seenTaxon[iTaxon]) {
+			common::LogInfo errlog(-99);
+			errlog.log() << "Error: Duplicate species '" << common::taxonName2ID[iTaxon] << "' in SISTER matrix (multiple individuals per species are not supported by SISTER's 1-allele-per-taxon table)." << std::endl;
+			exit(-1);
+		}
+		seenTaxon[iTaxon] = true;
+		for (int iElement = 0; iElement < nElements; ++iElement) {
+			int const alleleType = rowAlleles[iRow][iElement];
+			data.elements[iElement].alleleType[iTaxon] = (alleleType >= 0) ? alleleType : -1;
 			if (alleleType >= data.elements[iElement].nType) data.elements[iElement].nType = alleleType + 1;
 		}
 	}
