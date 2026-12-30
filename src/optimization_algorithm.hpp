@@ -45,7 +45,8 @@ public:
 
 ChangeLog logTwoStepPlacement("TwoStepPlacement",
 	"2026-02-05", "Chao Zhang", "Initial version", "minor",
-	"2026-02-26", "Chao Zhang", "Compatible for no NNI implementation", "patch");
+	"2026-02-26", "Chao Zhang", "Compatible for no NNI implementation", "patch",
+	"2026-12-30", "Chao Zhang", "Batch backbone branch placement for query taxa", "patch");
 
 template<placement_algorithm::PLACEMENT_ALGORITHM PlacementAlgorithm, typename NNIAlgorithm, typename SPR44Algorithm, bool UNROOTED = true> class TwoStepPlacement : public LogInfo {
 	using Tree = common::AnnotatedBinaryTree;
@@ -90,10 +91,14 @@ public:
 			std::unordered_map<Tree::Node*, vector<size_t> > subtreeTaxa;
 			std::unordered_map<size_t, Tree::Node*> branchOfPlacement;
 			{
-				for (size_t iTaxon : taxonOrder | std::views::drop(nBackboneLeaves)) {
-					PlacementAlgorithm placement(color, threadpool, backbone, verbose + 1);
+				vector<size_t> queryTaxa;
+				for (size_t iTaxon : taxonOrder | std::views::drop(nBackboneLeaves)) queryTaxa.push_back(iTaxon);
+				PlacementAlgorithm placement(color, threadpool, backbone, verbose + 1);
+				vector<Tree::Node*> branches = placement.optimalPlacements(queryTaxa);
+				for (size_t idx = 0; idx < queryTaxa.size(); ++idx) {
+					size_t const iTaxon = queryTaxa[idx];
 					v2log.log() << "Determining the branch of placement for " << common::taxonName2ID[iTaxon] << "..." << endl;
-					Tree::Node* branch = placement.optimalPlacement(iTaxon);
+					Tree::Node* branch = branches[idx];
 					if (UNROOTED && (branch == backbone.root()->leftChild() || branch == backbone.root()->rightChild())) branch = backbone.root();
 					branchOfPlacement[iTaxon] = branch;
 					subtreeTaxa[branch].push_back(iTaxon);

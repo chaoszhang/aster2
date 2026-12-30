@@ -35,7 +35,8 @@ template<stepwise_colorable::STEPWISE_COLORABLE SC> struct StepwiseColorPlacemen
 
 ChangeLog logStepwiseColorPlacement("StepwiseColorPlacement",
 	"2026-02-02", "Chao Zhang", "Refactoring for conciseness", "patch",
-	"2026-02-26", "Chao Zhang", "Supporting elementClearAndSetTaxonColor", "patch");
+	"2026-02-26", "Chao Zhang", "Supporting elementClearAndSetTaxonColor", "patch",
+	"2026-12-30", "Chao Zhang", "Batch backbone placements in optimalPlacements", "patch");
 
 template<STEPWISE_COLOR_PLACEMENT_ATTRIBUTES Attributes> class StepwiseColorPlacement : public common::LogInfo {
 public:
@@ -185,6 +186,86 @@ private:
 		return std::make_tuple(dpOver, dpMax, (dpAbove == dpMax) ? node : (dpLeft == dpMax) ? std::get<2>(left) : std::get<2>(right));
 	}
 
+	void setSingleTaxonColor(size_t iTaxon, size_t iColor) noexcept {
+		Color& localStepwiseColor = stepwiseColor;
+		instr.mapFuncs.emplace_back([iTaxon, iColor, &localStepwiseColor](size_t iElement) noexcept {
+			localStepwiseColor.elementSetTaxonColor(iElement, iTaxon, iColor);
+		});
+	}
+
+	void clearSingleTaxonColor(size_t iTaxon, size_t iColor) noexcept {
+		Color& localStepwiseColor = stepwiseColor;
+		instr.mapFuncs.emplace_back([iTaxon, iColor, &localStepwiseColor](size_t iElement) noexcept {
+			localStepwiseColor.elementClearTaxonColor(iElement, iTaxon, iColor);
+		});
+	}
+
+	void clearSetSingleTaxonColor(size_t iTaxon, size_t iColor, size_t jColor) noexcept {
+		Color& localStepwiseColor = stepwiseColor;
+		instr.mapFuncs.emplace_back([iTaxon, iColor, jColor, &localStepwiseColor](size_t iElement) noexcept {
+			if constexpr (stepwise_colorable::ELEMENT_CLEAR_AND_SET_TAXON_COLOR<Color>) {
+				localStepwiseColor.elementClearAndSetTaxonColor(iElement, iTaxon, iColor, jColor);
+			}
+			else {
+				localStepwiseColor.elementClearTaxonColor(iElement, iTaxon, iColor);
+				localStepwiseColor.elementSetTaxonColor(iElement, iTaxon, jColor);
+			}
+		});
+	}
+
+	struct BatchNodeInfo {
+		Tree::Node* node = nullptr;
+		size_t lcIdx = (size_t)-1;
+		size_t rcIdx = (size_t)-1;
+		bool isLeaf = true;
+	};
+
+	size_t buildBatchPostOrder(Tree::Node* node, vector<BatchNodeInfo>& nodes) noexcept {
+		if (node->isLeaf()) {
+			size_t const idx = nodes.size();
+			nodes.push_back(BatchNodeInfo{ node, (size_t)-1, (size_t)-1, true });
+			return idx;
+		}
+		size_t const rcIdx = buildBatchPostOrder(node->rightChild(), nodes);
+		size_t const lcIdx = buildBatchPostOrder(node->leftChild(), nodes);
+		size_t const idx = nodes.size();
+		nodes.push_back(BatchNodeInfo{ node, lcIdx, rcIdx, false });
+		return idx;
+	}
+
+	vector<size_t> colorSubtreeBatchSet(Tree::Node* node, vector<size_t> const& newTaxa, size_t qBegin, size_t qEnd) noexcept {
+		vector<size_t> leaves;
+		if (node->isLeaf()) {
+			leaves.push_back(leafId.at(node));
+			clearSetColor(leaves, 0, 2);
+		}
+		else {
+			vector<size_t> rcLeaves = colorSubtreeBatchSet(node->rightChild(), newTaxa, qBegin, qEnd);
+			clearSetColor(rcLeaves, 2, 0);
+			leaves = colorSubtreeBatchSet(node->leftChild(), newTaxa, qBegin, qEnd);
+			clearSetColor(rcLeaves, 0, 1);
+			for (size_t qi = qBegin; qi < qEnd; ++qi) {
+				size_t const q = newTaxa[qi];
+				setSingleTaxonColor(q, 1);
+				computeScore(); // PLACE_RIGHT
+				clearSetSingleTaxonColor(q, 1, 2);
+				computeScore(); // PLACE_LEFT
+				clearSetSingleTaxonColor(q, 2, 0);
+				computeScore(); // PLACE_ABOVE
+				clearSingleTaxonColor(q, 0);
+			}
+			clearSetColor(rcLeaves, 1, 2);
+			for (size_t iTaxon : rcLeaves) leaves.push_back(iTaxon);
+		}
+		for (size_t qi = qBegin; qi < qEnd; ++qi) {
+			size_t const q = newTaxa[qi];
+			setSingleTaxonColor(q, 1);
+			computeScore(); // NEW_NODE
+			clearSingleTaxonColor(q, 1);
+		}
+		return leaves;
+	}
+
 public:
 	StepwiseColorPlacement(Color& stepwiseColor, ThreadPool& threadPool, Tree& tree, int verbose = common::LogInfo::DEFAULT_VERBOSE) : stepwiseColor(stepwiseColor), threadPool(threadPool), tree(tree), LogInfo(verbose) {
 		tree.makeLeftHeavyByLeafCount();
@@ -201,6 +282,85 @@ public:
 	Tree::Node* optimalPlacement(size_t iNewTaxon) noexcept {
 		labelTree<true>(iNewTaxon);
 		return std::get<2>(optimalPlacementSubtree(tree.root()));
+	}
+
+	vector<Tree::Node*> optimalPlacements(vector<size_t> const& newTaxa) noexcept {
+		vector<Tree::Node*> out(newTaxa.size(), nullptr);
+		if (newTaxa.empty() || tree.empty()) return out;
+
+		vector<BatchNodeInfo> postNodes;
+		size_t const rootIdx = buildBatchPostOrder(tree.root(), postNodes);
+		size_t const nNodes = postNodes.size();
+
+		vector<size_t> backboneLeaves;
+		backboneLeaves.reserve(leafId.size());
+		for (auto const& e : leafId) backboneLeaves.push_back(e.second);
+
+		static constexpr size_t BATCH_SIZE = 64;
+		vector<score_t> pRight, pLeft, pAbove, pNew, dpOver(nNodes), dpMax(nNodes);
+		vector<Tree::Node*> dpBest(nNodes);
+
+		for (size_t qBegin = 0; qBegin < newTaxa.size(); qBegin += BATCH_SIZE) {
+			size_t const qEnd = std::min(newTaxa.size(), qBegin + BATCH_SIZE);
+			size_t const bLen = qEnd - qBegin;
+
+			instr.mapFuncs.clear();
+			instr.reduceFuncs.clear();
+			instr.zeros.clear();
+
+			setColor(backboneLeaves, 0);
+			colorSubtreeBatchSet(tree.root(), newTaxa, qBegin, qEnd);
+			clearColor(backboneLeaves, 2);
+
+			vector<score_t> const rawScores = threadPool(instr);
+			instr.mapFuncs.clear();
+			instr.reduceFuncs.clear();
+			instr.zeros.clear();
+
+			pRight.assign(nNodes * bLen, ZERO);
+			pLeft.assign(nNodes * bLen, ZERO);
+			pAbove.assign(nNodes * bLen, ZERO);
+			pNew.assign(nNodes * bLen, ZERO);
+
+			size_t cursor = 0;
+			for (size_t u = 0; u < nNodes; ++u) {
+				if (!postNodes[u].isLeaf) {
+					for (size_t k = 0; k < bLen; ++k) {
+						pRight[u * bLen + k] = rawScores[cursor++];
+						pLeft[u * bLen + k] = rawScores[cursor++];
+						pAbove[u * bLen + k] = rawScores[cursor++];
+					}
+				}
+				for (size_t k = 0; k < bLen; ++k) {
+					pNew[u * bLen + k] = rawScores[cursor++];
+				}
+			}
+
+			for (size_t k = 0; k < bLen; ++k) {
+				for (size_t u = 0; u < nNodes; ++u) {
+					BatchNodeInfo const& info = postNodes[u];
+					score_t const newNodeScore = pNew[u * bLen + k];
+					if (info.isLeaf) {
+						dpOver[u] = ZERO;
+						dpMax[u] = newNodeScore;
+						dpBest[u] = info.node;
+					}
+					else {
+						size_t const l = info.lcIdx, r = info.rcIdx;
+						score_t const over = dpOver[l] + dpOver[r] + pAbove[u * bLen + k];
+						score_t const above = over + newNodeScore;
+						score_t const left = dpMax[l] + dpOver[r] + pLeft[u * bLen + k];
+						score_t const right = dpOver[l] + dpMax[r] + pRight[u * bLen + k];
+						score_t const best = std::max({ above, left, right });
+						dpOver[u] = over;
+						dpMax[u] = best;
+						dpBest[u] = (above == best) ? info.node : (left == best) ? dpBest[l] : dpBest[r];
+					}
+				}
+				out[qBegin + k] = dpBest[rootIdx];
+			}
+		}
+		return out;
 	}
 
 	void place(size_t iNewTaxon) noexcept {
