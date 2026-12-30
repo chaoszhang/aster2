@@ -586,7 +586,8 @@ ChangeLog logAnnotatedBinaryTree("AnnotatedBinaryTree",
 	"2026-02-02", "Chao Zhang", "Bug fix in prune above and implementation of deep copy", "patch",
 	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch",
 	"2026-12-29", "Chao Zhang", "Add taxon lookup and rerootAtTaxon for --root", "patch",
-	"2026-12-29", "Chao Zhang", "Add verbose support annotation output", "patch");
+	"2026-12-29", "Chao Zhang", "Add verbose support annotation output", "patch",
+	"2026-12-30", "Chao Zhang", "Print generic score_t attributes in verbose Newick output", "patch");
 
 class AnnotatedBinaryTree : public Attributes{
 public:
@@ -765,6 +766,12 @@ public:
 					}
 					else if (has<long long>(attr)) {
 						out << (first ? "'[" : ";") << attr << "=" << get<long long>(attr);
+						first = false;
+					}
+					else if (!std::same_as<Internal, double> && !std::same_as<Internal, long long> && has<Internal>(attr)) {
+						out << (first ? "'[" : ";") << attr << "=";
+						if constexpr (requires(Ostream& o, Internal v) { o << v; }) out << get<Internal>(attr);
+						else out << static_cast<double>(get<Internal>(attr));
 						first = false;
 					}
 					else if (has<string>(attr)) {
