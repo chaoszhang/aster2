@@ -11,7 +11,8 @@ ChangeLog logAlignmentParser("AlignmentParser",
     "2026-02-13", "Chao Zhang", "Speeding up preprocess", "patch",
     "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch",
     "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch",
-    "2026-12-29", "Chao Zhang", "Configure read buffer before opening file and reserve ambiguity buffer", "patch");
+    "2026-12-29", "Chao Zhang", "Configure read buffer before opening file and reserve ambiguity buffer", "patch",
+    "2026-12-30", "Chao Zhang", "Handle CRLF and blank lines in PHYLIP/FASTA/list input, add file open checks", "patch");
 
 class AlignmentParser : common::LogInfo {
     bool isFasta = false, isFastaList = false, isPhylip = false;
@@ -33,8 +34,16 @@ class AlignmentParser : common::LogInfo {
 public:
     AlignmentParser(string fileName, int verbose = common::LogInfo::DEFAULT_VERBOSE, string fileFormat = "auto", string seqFormat = "NA"): LogInfo(verbose), file_buffer(BUFFER_SIZE) {
         ifstream ftemp(fileName);
+        if (!ftemp.is_open()) {
+            cerr << "Error: Unable to open input file '" << fileName << "'!\n";
+            throw invalid_argument("Unable to open input file");
+        }
         string temp;
-        if (!getline(ftemp, temp) || temp.length() == 0) {
+        while (getline(ftemp, temp)) {
+            while (!temp.empty() && (temp.back() == '\r' || temp.back() == ' ' || temp.back() == '\t')) temp.pop_back();
+            if (!temp.empty()) break;
+        }
+        if (temp.empty()) {
             cerr << "Input file path '" << fileName << "' seems empty!\n";
 			throw invalid_argument("Empty input file");
         }
@@ -99,9 +108,16 @@ public:
     }
 
 private:
+    static bool isFastaHeader(const string& line) {
+        size_t i = 0;
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) i++;
+        return i < line.size() && line[i] == '>';
+    }
+
     static string getFastaName(const string& fasta) {
         size_t i = 0;
         string res;
+        while (i < fasta.size() && (fasta[i] == ' ' || fasta[i] == '\t')) i++;
         if (i == fasta.size() || fasta[i] != '>') {
             cerr << "Error in parsing line '" << fasta << "' in FASTA format.\n";
 			throw invalid_argument("FASTA format error");
@@ -131,19 +147,19 @@ private:
 
     static bool seemsPhylip(const string& line) {
         size_t i = 0;
-        while (i < line.length() && (line[i] == ' ' || line[i] == '\t')) i++;
+        while (i < line.length() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) i++;
         if (i == line.length() || line[i] < '0' || line[i] > '9') return false;
         while (i < line.length() && line[i] >= '0' && line[i] <= '9') i++;
         if (i == line.length() || (line[i] != ' ' && line[i] != '\t')) return false;
         while (i < line.length() && (line[i] == ' ' || line[i] == '\t')) i++;
         if (i == line.length() || line[i] < '0' || line[i] > '9') return false;
         while (i < line.length() && line[i] >= '0' && line[i] <= '9') i++;
-        while (i < line.length() && (line[i] == ' ' || line[i] == '\t')) i++;
+        while (i < line.length() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) i++;
         return i == line.length();
     }
 
     static bool seemsFasta(const string& line) {
-        return line[0] == '>';
+        return isFastaHeader(line);
     }
 
     void initPhylip(const string& fileName) {
@@ -153,6 +169,10 @@ private:
             bufferConfigured = true;
         }
         fin.open(fileName);
+        if (!fin.is_open()) {
+            cerr << "Error: Unable to open PHYLIP file '" << fileName << "'!\n";
+            throw invalid_argument("Unable to open PHYLIP file");
+        }
     }
 
     void initFasta(const string& fileName) {
@@ -165,7 +185,10 @@ private:
         ifstream ftemp(fileName);
         string temp;
         while (getline(ftemp, temp)) {
-            fastaQueue.push(temp);
+            size_t b = 0, e = temp.size();
+            while (b < e && (temp[b] == ' ' || temp[b] == '\t' || temp[b] == '\r')) b++;
+            while (e > b && (temp[e - 1] == ' ' || temp[e - 1] == '\t' || temp[e - 1] == '\r')) e--;
+            if (e > b) fastaQueue.push(temp.substr(b, e - b));
         }
     }
 
@@ -177,11 +200,20 @@ private:
             line = nextLine;
             nextLine = "";
         }
-        else if (!getline(fin, line)) return false;
+        else {
+            bool found = false;
+            while (getline(fin, line)) {
+                if (line.find_first_not_of(" \t\r") != string::npos) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+        }
 
         bufferName = getFastaName(line);
         while (getline(fin, line)) {
-            if (line[0] == '>') {
+            if (isFastaHeader(line)) {
                 nextLine = line;
                 break;
             }
@@ -202,6 +234,10 @@ private:
             bufferConfigured = true;
         }
         fin.open(fileName);
+        if (!fin.is_open()) {
+            cerr << "Error: Unable to open FASTA file '" << fileName << "'!\n";
+            throw invalid_argument("Unable to open FASTA file");
+        }
         if (!parseSeqFasta()) {
             cerr << "Error: FASTA file empty!\n";
 			throw invalid_argument("Empty FASTA file");
