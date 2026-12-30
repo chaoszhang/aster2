@@ -33,6 +33,10 @@ template<typename score_t, typename Random> class ConstrainedDP : public common:
 			return arr == other.arr;
 		}
 
+		bool operator<(const NodeHash& other) const noexcept {
+			return arr < other.arr;
+		}
+
 		NodeHash operator+(const NodeHash& other) const noexcept {
 			NodeHash result = *this;
 			for (size_t i = 0; i < arr.size(); ++i) {
@@ -95,6 +99,19 @@ template<typename score_t, typename Random> class ConstrainedDP : public common:
 		}
 	}
 
+	void addTransition(NodeHash const& parentHash, NodeHash const& childHash, score_t const& score) noexcept {
+		NodeHash const complementHash = parentHash - childHash;
+		NodeHash const canonicalChild = (complementHash < childHash) ? complementHash : childHash;
+		auto& kids = hash2node[parentHash].children;
+		for (auto& kv : kids) {
+			if (kv.first == canonicalChild) {
+				if (score > kv.second) kv.second = score;
+				return;
+			}
+		}
+		kids.emplace_back(canonicalChild, score);
+	}
+
 	NodeHash addSubtree(Tree::Node* treeNode) noexcept {
 		if (treeNode->isLeaf()) return leafHashes[treeNode->get<size_t>(Tree::LEAF_ID)];
 		NodeHash leftHash = addSubtree(treeNode->leftChild());
@@ -102,13 +119,13 @@ template<typename score_t, typename Random> class ConstrainedDP : public common:
 		NodeHash hash = leftHash + rightHash;
 		addNode(hash);
 		score_t score = treeNode->get<score_t>(Tree::TRIPARTITION_SCORE);
-		hash2node[hash].children.emplace_back(leftHash, score);
+		addTransition(hash, leftHash, score);
 		if (hash != totalHash) {
 			addNode(totalHash - leftHash);
 			addNode(totalHash - rightHash);
-			hash2node[totalHash - leftHash].children.emplace_back(rightHash, score);
-			hash2node[totalHash - rightHash].children.emplace_back(leftHash, score);
-			hash2node[totalHash].children.emplace_back(hash, score);
+			addTransition(totalHash - leftHash, rightHash, score);
+			addTransition(totalHash - rightHash, leftHash, score);
+			addTransition(totalHash, hash, score);
 		}
 		return hash;
 	}
@@ -174,7 +191,7 @@ public:
 	Tree optimalUnrootedTree(score_t const& ZERO, size_t outgroup = 0) noexcept {
 		if (dpRound == 0){
 			for (NodeHash const& h : leafHashes) {
-				hash2node[totalHash].children.emplace_back(h, ZERO);
+				addTransition(totalHash, h, ZERO);
 			}
 		}
 		dpRound++;
