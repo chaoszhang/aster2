@@ -412,7 +412,16 @@ public:
 		size_t datatype = ARG.get<size_t>("datatype");
 		if (datatype == 1) return DriverHelper::read<typename Color<StepwiseColorDefaultAttributes<double> >::SharedConstData>();
 		if (datatype == 2) return DriverHelper::read<typename Color<StepwiseColorDefaultAttributes<long double> >::SharedConstData>();
-		if (datatype == 3) return DriverHelper::read<typename Color<StepwiseColorDefaultAttributes<long long> >::SharedConstData>();
+		if (datatype == 3) {
+			auto d = DriverHelper::read<typename Color<StepwiseColorDefaultAttributes<long long> >::SharedConstData>();
+			double const maxQuartetScale = 2.0 * std::pow(static_cast<double>(d.nTaxa), 4) * static_cast<double>(d.multiplier) * static_cast<double>(std::max<size_t>(1, d.nTaxa));
+			if (maxQuartetScale > 4.0e18) {
+				common::LogInfo vlog(-99);
+				vlog.log() << "Warning: --datatype 3 (int64) with nTaxa=" << d.nTaxa << " and multiplier=" << d.multiplier
+					<< " risks signed 64-bit integer overflow in quartet distance terms; prefer --datatype 1 (double) or --datatype 4 (__int128)." << std::endl;
+			}
+			return d;
+		}
 #ifndef __STRICT_ANSI__
 		if (datatype == 4) return DriverHelper::read<typename Color<StepwiseColorDefaultAttributes<__int128> >::SharedConstData>();
 #endif

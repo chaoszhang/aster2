@@ -340,8 +340,8 @@ namespace DriverHelper {
 			fin >> TaxonName;
 			int iTaxon = common::taxonName2ID[TaxonName];
 			if (iTaxon != i) {
-				common::LogInfo log(1);
-				log.log() << "Error: Taxon names in the distance matrix abnormal. Duplicated? Rooting not supported for now." << std::endl;
+				common::LogInfo errlog(-99);
+				errlog.log() << "Error: Taxon names in the distance matrix are duplicated or out of order." << std::endl;
 				exit(-1);
 			}
 			for (int j = 0; j < nTaxa; ++j) {

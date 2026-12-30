@@ -230,7 +230,8 @@ ChangeLog logProcedure("optimization_algorithm::Procedure",
 	"2026-02-13", "Chao Zhang", "Switch to sequential subsample", "patch",
 	"2026-02-26", "Chao Zhang", "Compatible for no NNI implementation", "patch",
 	"2026-06-14", "Chao Zhang", "Compatible for order prioritizing", "patch",
-	"2026-12-30", "Chao Zhang", "Report missing/unknown/duplicate species in guide trees", "patch");
+	"2026-12-30", "Chao Zhang", "Report missing/unknown/duplicate species in guide trees", "patch",
+	"2026-12-30", "Chao Zhang", "Fix ThreadPool3 parameter in ST_NNI_ST and ST_SPR44_ST", "patch");
 
 template<typename Attributes> class Procedure {
 public:
@@ -549,14 +550,14 @@ public:
 
 		ST_NNI_ST(Prereq const& req) : p(req) {}
 
-		std::array<Tree, 2> operator()(Color& color, ThreadPool& threadpool, Tree& tree) {
+		std::array<Tree, 2> operator()(Color& color, ThreadPool& threadpool, ThreadPool3& threadpool3, Tree& tree) {
 			typename ST::Prereq stp(p.verbose);
 			typename NNI::Prereq nnip(p.verbose);
 			ST st(stp);
 			Tree tree1 = st(color, threadpool, tree);
 			Tree tree2 = tree1;
 			NNI nni(nnip);
-			tree2 = nni(color, threadpool, std::move(tree2));
+			tree2 = nni(color, threadpool3, std::move(tree2));
 			ST st2(stp);
 			tree2 = st2(color, threadpool, std::move(tree2));
 			return { std::move(tree1), std::move(tree2) };
@@ -607,14 +608,14 @@ public:
 
 		ST_SPR44_ST(Prereq const& req) : p(req) {}
 
-		std::array<Tree, 2> operator()(Color& color, ThreadPool& threadpool, Tree& tree) {
+		std::array<Tree, 2> operator()(Color& color, ThreadPool& threadpool, ThreadPool3& threadpool3, Tree& tree) {
 			typename ST::Prereq stp(p.verbose);
 			typename SPR44::Prereq spr44p(p.verbose);
 			ST st(stp);
 			Tree tree3 = st(color, threadpool, tree);
 			Tree tree4 = tree3;
 			SPR44 spr44(spr44p);
-			tree4 = spr44(color, threadpool, std::move(tree4));
+			tree4 = spr44(color, threadpool3, std::move(tree4));
 			ST st2(stp);
 			tree4 = st2(color, threadpool, std::move(tree4));
 			return { std::move(tree3), std::move(tree4) };

@@ -29,7 +29,8 @@ namespace spr44_algorithm {
 		"2026-12-29", "Chao Zhang", "Skip unrooted no-op regraft targets in SPR44 bootstrap support", "patch",
 		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch",
 		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch",
-		"2026-12-29", "Chao Zhang", "Cache bootstrap value pointers in SPR44 support", "patch");
+		"2026-12-29", "Chao Zhang", "Cache bootstrap value pointers in SPR44 support", "patch",
+		"2026-12-30", "Chao Zhang", "Guard optimalSpr44 against trees with at most one leaf", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -586,6 +587,12 @@ namespace spr44_algorithm {
 
 	protected:
 		template<bool SPR44> tuple<score_t, Tree::Node*, Tree::Node*, bool> optimalSpr44(void annotator(Tree::Node*, score_t, score_t, score_t), size_t N_BOOTSTRAPS) noexcept {
+			if (tree.empty() || tree.root()->isLeaf()) {
+				if constexpr (!SPR44) {
+					for (Tree::Node* nd : tree.nodes()) nd->set(BOOTSTRAP_SUPPORT_KEY, 0.0);
+				}
+				return { ZERO, nullptr, nullptr, false };
+			}
 			dfs(tree.root(), 0, 0);
 			if constexpr (SPR44) {
 				final_ans.clear();

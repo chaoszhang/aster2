@@ -587,7 +587,8 @@ ChangeLog logAnnotatedBinaryTree("AnnotatedBinaryTree",
 	"2026-12-29", "Chao Zhang", "Deep copy on copy/assign, shallow move", "patch",
 	"2026-12-29", "Chao Zhang", "Add taxon lookup and rerootAtTaxon for --root", "patch",
 	"2026-12-29", "Chao Zhang", "Add verbose support annotation output", "patch",
-	"2026-12-30", "Chao Zhang", "Print generic score_t attributes in verbose Newick output", "patch");
+	"2026-12-30", "Chao Zhang", "Print generic score_t attributes in verbose Newick output", "patch",
+	"2026-12-30", "Chao Zhang", "Guard regraftRoot against empty trees", "patch");
 
 class AnnotatedBinaryTree : public Attributes{
 public:
@@ -963,6 +964,7 @@ public:
 	}
 
 	Node* regraftRoot(AnnotatedBinaryTree &tree) noexcept{
+		if (tree.empty()) return root();
 		if (empty()){
 			rootRef().swap(tree.rootRef());
 			root()->p = dummy_root.get();
