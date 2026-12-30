@@ -229,7 +229,8 @@ template<COLORABLE C> struct DefaultProcedureAttributes {
 ChangeLog logProcedure("optimization_algorithm::Procedure",
 	"2026-02-13", "Chao Zhang", "Switch to sequential subsample", "patch",
 	"2026-02-26", "Chao Zhang", "Compatible for no NNI implementation", "patch",
-	"2026-06-14", "Chao Zhang", "Compatible for order prioritizing", "patch");
+	"2026-06-14", "Chao Zhang", "Compatible for order prioritizing", "patch",
+	"2026-12-30", "Chao Zhang", "Report missing/unknown/duplicate species in guide trees", "patch");
 
 template<typename Attributes> class Procedure {
 public:
@@ -792,10 +793,22 @@ public:
 			tree.displaySimpleNewick(vlog.log() << "Guide tree: ") << endl;
 			std::vector<bool> present(nTaxa, false);
 			for (Tree::Node* const leaf : tree.leaves()) {
-				size_t const iLeaf = leaf->has<size_t>(Tree::LEAF_ID) ? leaf->get<size_t>(Tree::LEAF_ID) : nTaxa;
+				if (!leaf->has<size_t>(Tree::LEAF_ID)) {
+					Log const errlog(-99);
+					errlog.log() << "Error: Guide tree leaf has no valid LEAF_ID!" << endl;
+					tree.displaySimpleNewick(errlog.log()) << endl;
+					exit(1);
+				}
+				size_t const iLeaf = leaf->get<size_t>(Tree::LEAF_ID);
 				if (iLeaf >= nTaxa) {
 					Log const errlog(-99);
-					errlog.log() << "Guide tree leaf has no valid LEAF_ID!" << endl;
+					errlog.log() << "Error: Guide tree contains taxon '" << common::taxonName2ID[iLeaf] << "' not present in the input!" << endl;
+					tree.displaySimpleNewick(errlog.log()) << endl;
+					exit(1);
+				}
+				if (present[iLeaf]) {
+					Log const errlog(-99);
+					errlog.log() << "Error: Guide tree contains duplicate species '" << common::taxonName2ID[iLeaf] << "' (each species may appear at most once per guide tree)!" << endl;
 					tree.displaySimpleNewick(errlog.log()) << endl;
 					exit(1);
 				}

@@ -10,7 +10,8 @@
 namespace newick {
 
 	ChangeLog logNewick("Newick",
-		"2026-10-15", "Chao Zhang", "AI generated Newick parser, printing error messages when throwing exceptions", "patch");
+		"2026-10-15", "Chao Zhang", "AI generated Newick parser, printing error messages when throwing exceptions", "patch",
+		"2026-12-30", "Chao Zhang", "Read multi-line and multi-tree Newick files by splitting on top-level semicolons", "patch");
 
 	struct Newick {
 		struct Node {
@@ -168,11 +169,34 @@ namespace newick {
 			if (!fin.is_open()) {
 				throw std::invalid_argument("Newick: unable to open file: " + path);
 			}
+			std::string content((std::istreambuf_iterator<char>(fin)), std::istreambuf_iterator<char>());
 			std::vector<Newick> trees;
-			std::string line;
-			while (std::getline(fin, line)) {
-				if (line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
-				trees.push_back(Newick(line));
+			std::size_t pos = 0;
+			while (pos < content.size()) {
+				while (pos < content.size() && (isSpace(content[pos]) || content[pos] == ';')) ++pos;
+				if (pos >= content.size()) break;
+				std::size_t start = pos;
+				int quote = 0;
+				int commentDepth = 0;
+				while (pos < content.size()) {
+					char const c = content[pos];
+					if (quote != 0) {
+						if (c == quote) quote = 0;
+					}
+					else if (commentDepth > 0) {
+						if (c == '[') ++commentDepth;
+						else if (c == ']') --commentDepth;
+					}
+					else {
+						if (c == '\'' || c == '"') quote = c;
+						else if (c == '[') commentDepth = 1;
+						else if (c == ';') { ++pos; break; }
+					}
+					++pos;
+				}
+				std::string treeText = content.substr(start, pos - start);
+				if (treeText.find_first_not_of(" \t\r\n;") == std::string::npos) continue;
+				trees.push_back(Newick(treeText));
 				trees.back().arbitrarilyResolve();
 			}
 			return trees;
