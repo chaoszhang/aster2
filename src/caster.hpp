@@ -349,7 +349,7 @@ struct AlignmentScanSummary {
 
 inline AlignmentScanSummary scanAlignments(string const& file) {
 	AlignmentScanSummary summary;
-	aligment_utilities::AlignmentParser AP(file, 2);
+	alignment_utilities::AlignmentParser AP(file, 2);
 	size_t const chunkMaxSize = ARG.get<size_t>("chunk");
 	while (AP.nextAlignment()) {
 		size_t const nSites = AP.getLength();
@@ -403,7 +403,7 @@ inline AlignmentScanSummary scanAlignments(string const& file) {
 
 template<typename DataClass> DataClass populateFromScan(string const& file, AlignmentScanSummary const& summary) {
 	DataClass sharedConstData;
-	aligment_utilities::AlignmentParser AP2(file, 3);
+	alignment_utilities::AlignmentParser AP2(file, 3);
 	for (AlignmentBlockMeta const& meta : summary.alignments) {
 		AP2.nextAlignment();
 		size_t const iElementBegin = sharedConstData.elements.size();

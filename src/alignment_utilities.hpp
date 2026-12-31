@@ -1,19 +1,20 @@
 #include "common.hpp"
+#include "ai_boundary.hpp"
 
 #ifndef ALIGNMENT_UTILITIES
 #define ALIGNMENT_UTILITIES
 
-namespace aligment_utilities {
+namespace alignment_utilities {
 
 using namespace std;
 
-ChangeLog logAlignmentParser("AlignmentParser",
-    "2026-02-13", "Chao Zhang", "Speeding up preprocess", "patch",
-    "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch",
-    "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch",
-    "2026-12-29", "Chao Zhang", "Configure read buffer before opening file and reserve ambiguity buffer", "patch",
-    "2026-12-30", "Chao Zhang", "Handle CRLF and blank lines in PHYLIP/FASTA/list input, add file open checks", "patch");
+namespace ai_maintained {
 
+using UserInputError = ::ai_maintained::UserInputError;
+
+// AI-maintained implementation of alignment parsing.
+// External file / user data problems are reported via ai_maintained::UserInputError
+// and converted by ai_boundary::invoke in the delegating wrapper.
 class AlignmentParser : common::LogInfo {
     bool isFasta = false, isFastaList = false, isPhylip = false;
     bool formatAmbiguity = false, formatNA = false;
@@ -21,9 +22,9 @@ class AlignmentParser : common::LogInfo {
 
     queue<string> fastaQueue;
     string bufferName, bufferSeq, nextLine;
-    size_t length;
-    int phylipNspecies;
-    bool firstFastaSeq;
+    size_t length = 0;
+    int phylipNspecies = 0;
+    bool firstFastaSeq = false;
     ifstream fin;
     vector<char> file_buffer;
     bool bufferConfigured = false;
@@ -35,8 +36,7 @@ public:
     AlignmentParser(string fileName, int verbose = common::LogInfo::DEFAULT_VERBOSE, string fileFormat = "auto", string seqFormat = "NA"): LogInfo(verbose), file_buffer(BUFFER_SIZE) {
         ifstream ftemp(fileName);
         if (!ftemp.is_open()) {
-            cerr << "Error: Unable to open input file '" << fileName << "'!\n";
-            throw invalid_argument("Unable to open input file");
+            throw UserInputError("Unable to open input file '" + fileName + "'!");
         }
         string temp;
         while (getline(ftemp, temp)) {
@@ -44,8 +44,7 @@ public:
             if (!temp.empty()) break;
         }
         if (temp.empty()) {
-            cerr << "Input file path '" << fileName << "' seems empty!\n";
-			throw invalid_argument("Empty input file");
+            throw UserInputError("Input file path '" + fileName + "' seems empty!");
         }
         if (fileFormat == "phylip" || (fileFormat == "auto" && seemsPhylip(temp))) initPhylip(fileName);
         else if (fileFormat == "fasta" || (fileFormat == "auto" && seemsFasta(temp))) initFasta(fileName);
@@ -99,8 +98,7 @@ public:
 			log() << "Warning: Carriage return (\\r) detected in sequence of '" << bufferName << "'. Removed, but may case bugs elsewhere.\n";
         }
         if (bufferSeq.length() != length) {
-            cerr << "Error: Sequence length of " << bufferName << " is not consistent!\n";
-			throw invalid_argument("Inconsistent sequence length");
+            throw UserInputError("Sequence length of " + bufferName + " is not consistent!");
         }
         if (formatNA) return toFormatNA(bufferSeq);
         if (formatAmbiguity) return toAmbiguity(bufferSeq);
@@ -119,8 +117,7 @@ private:
         string res;
         while (i < fasta.size() && (fasta[i] == ' ' || fasta[i] == '\t')) i++;
         if (i == fasta.size() || fasta[i] != '>') {
-            cerr << "Error in parsing line '" << fasta << "' in FASTA format.\n";
-			throw invalid_argument("FASTA format error");
+            throw UserInputError("Invalid FASTA header line '" + fasta + "'");
         }
         i++;
         while (i < fasta.size() && (fasta[i] == ' ' || fasta[i] == '\t')) i++;
@@ -129,8 +126,7 @@ private:
             i++;
         }
         if (res.size() == 0) {
-            cerr << "Error in parsing line '" << fasta << "' in FASTA format.\n";
-            throw invalid_argument("FASTA format error");
+            throw UserInputError("Invalid FASTA header line '" + fasta + "' (empty sequence name)");
         }
         return res;
     }
@@ -170,8 +166,7 @@ private:
         }
         fin.open(fileName);
         if (!fin.is_open()) {
-            cerr << "Error: Unable to open PHYLIP file '" << fileName << "'!\n";
-            throw invalid_argument("Unable to open PHYLIP file");
+            throw UserInputError("Unable to open PHYLIP file '" + fileName + "'!");
         }
     }
 
@@ -235,12 +230,10 @@ private:
         }
         fin.open(fileName);
         if (!fin.is_open()) {
-            cerr << "Error: Unable to open FASTA file '" << fileName << "'!\n";
-            throw invalid_argument("Unable to open FASTA file");
+            throw UserInputError("Unable to open FASTA file '" + fileName + "'!");
         }
         if (!parseSeqFasta()) {
-            cerr << "Error: FASTA file empty!\n";
-			throw invalid_argument("Empty FASTA file");
+            throw UserInputError("FASTA file '" + fileName + "' is empty!");
         }
         length = bufferSeq.size();
         firstFastaSeq = true;
@@ -309,6 +302,41 @@ private:
     }
 };
 
+} // namespace ai_maintained
+
+ChangeLog logAlignmentParser("AlignmentParser",
+    "2026-02-13", "Chao Zhang", "Speeding up preprocess", "patch",
+    "2026-06-25", "Chao Zhang", "Fix buffer bug", "patch",
+    "2026-12-29", "Chao Zhang", "Fix phylip whitespace parsing and fasta tab names", "patch",
+    "2026-12-29", "Chao Zhang", "Configure read buffer before opening file and reserve ambiguity buffer", "patch",
+    "2026-12-30", "Chao Zhang", "Handle CRLF and blank lines in PHYLIP/FASTA/list input, add file open checks", "patch",
+    "2026-12-31", "Chao Zhang", "Split AlignmentParser into a delegating wrapper and ai_maintained implementation", "patch",
+    "2026-12-31", "Chao Zhang", "Fix namespace typo aligment_utilities -> alignment_utilities", "patch");
+
+// Human-owned delegating facade. Contains no parsing logic: every call is forwarded
+// to ai_maintained::AlignmentParser through ai_boundary::invoke, which turns
+// ai_maintained exceptions (UserInputError / CallerInputError / ContractError) into
+// diagnostics and exit codes.
+class AlignmentParser {
+    ai_maintained::AlignmentParser parser;
+
+    static ai_maintained::AlignmentParser makeImpl(string const& fileName, int verbose, string const& fileFormat, string const& seqFormat) {
+        return ai_boundary::invoke("AlignmentParser::AlignmentParser", [&] {
+            return ai_maintained::AlignmentParser(fileName, verbose, fileFormat, seqFormat);
+        }, ai_boundary::NoopHook{}, ai_boundary::NoopHook{}, fileName);
+    }
+
+public:
+    AlignmentParser(string fileName, int verbose = common::LogInfo::DEFAULT_VERBOSE, string fileFormat = "auto", string seqFormat = "NA")
+        : parser(makeImpl(fileName, verbose, fileFormat, seqFormat)) {}
+
+    bool nextAlignment() { return ai_boundary::invoke("AlignmentParser::nextAlignment", [this] { return parser.nextAlignment(); }); }
+    size_t getLength() { return ai_boundary::invoke("AlignmentParser::getLength", [this] { return parser.getLength(); }); }
+    bool nextSeq() { return ai_boundary::invoke("AlignmentParser::nextSeq", [this] { return parser.nextSeq(); }); }
+    string getName() { return ai_boundary::invoke("AlignmentParser::getName", [this] { return parser.getName(); }); }
+    string getSeq() { return ai_boundary::invoke("AlignmentParser::getSeq", [this] { return parser.getSeq(); }); }
 };
+
+} // namespace alignment_utilities
 
 #endif

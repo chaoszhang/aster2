@@ -348,7 +348,7 @@ template<typename DataClass> DataClass read() {
 		for (const string& f : fastaFiles) fout << f << "\n";
 	}
 
-	aligment_utilities::AlignmentParser AP(tempListFile, 2), AP2(tempListFile, 3);
+	alignment_utilities::AlignmentParser AP(tempListFile, 2), AP2(tempListFile, 3);
 	size_t iFile = 0;
 
 	// WCASTER: --alignment-weight selects one weight per alignment; otherwise weights are per chunk.
