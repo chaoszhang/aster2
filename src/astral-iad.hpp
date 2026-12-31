@@ -15,6 +15,9 @@ using std::string;
 using std::unique_ptr;
 using std::shared_ptr;
 
+ChangeLog logColor("Color",
+	"2026-12-31", "Chao Zhang", "Narrow node index to int, lazily allocate quad nodes, free input trees on convert", "patch");
+
 template<class Attributes> concept STEPWISE_COLOR_ATTRIBUTES = requires
 {
 	requires std::integral<typename Attributes::score_t> || std::floating_point<typename Attributes::score_t>;
@@ -23,7 +26,7 @@ template<class Attributes> concept STEPWISE_COLOR_ATTRIBUTES = requires
 };
 
 template<typename score_type> struct StepwiseColorDefaultAttributes {
-	using index_t = long long;
+	using index_t = int;
 	using score_t = score_type;
 
 	static inline score_t constexpr ZERO = 0;
@@ -87,7 +90,6 @@ public:
 			}
 			index_t iNode = nodes.size();
 			nodes.emplace_back();
-			qnodes.emplace_back();
 			Node& node = nodes.back();
 			node.length = sNode.length;
 			node.lc = lc;
@@ -106,54 +108,59 @@ public:
 			build(*element.root);
 		}
 
-		void update(index_t iNode, bool quadMode) noexcept {
-			if (iNode == -1) return;
+		template<bool quadMode> void update(index_t iNode) noexcept {
+			for (; iNode != -1; iNode = nodes[iNode].parent) {
+				Node& w = nodes[iNode];
+				Node& u = nodes[w.lc];
+				Node& v = nodes[w.rc];
 
-			Node& w = nodes[iNode];
-			Node& u = nodes[w.lc];
-			Node& v = nodes[w.rc];
-				
-			w.x = u.x + v.x;
-			w.y = u.y + v.y;
-			w.z = u.z + v.z;
-				
-			index_t x = w.x, y = w.y, z = w.z;
-			score_t L = w.length;
-			score_t xyzl = x * y * z * L;
+				w.x = u.x + v.x;
+				w.y = u.y + v.y;
+				w.z = u.z + v.z;
 
-			w.cox2 = u.cox2 + v.cox2 + y * z * L;
-			w.coy2 = u.coy2 + v.coy2 + x * z * L;
-			w.coz2 = u.coz2 + v.coz2 + x * y * L;
-			w.co1 = u.co1 + v.co1 - 2 * xyzl;
-			w.co0 = u.co0 + v.co0 + (x + y + z + 3) * xyzl;
+				score_t x = static_cast<score_t>(w.x);
+				score_t y = static_cast<score_t>(w.y);
+				score_t z = static_cast<score_t>(w.z);
+				score_t L = w.length;
+				score_t xyzl = x * y * z * L;
 
-			if (quadMode) {
-				QNode& W = qnodes[iNode];
-				QNode& U = qnodes[w.lc];
-				QNode& V = qnodes[w.rc];
-				W.w = U.w + V.w;
-				index_t w = W.w;
-				W.coxy = U.coxy + V.coxy + w * z * L;
-				W.coxz = U.coxz + V.coxz + w * y * L;
-				W.coyz = U.coyz + V.coyz + w * x * L;
-				W.cowx = U.cowx + V.cowx + y * z * L;
-				W.cowy = U.cowy + V.cowy + x * z * L;
-				W.cowz = U.cowz + V.cowz + x * y * L;
-				W.cox = U.cox + V.cox - w * y * z * L;
-				W.coy = U.coy + V.coy - w * x * z * L;
-				W.coz = U.coz + V.coz - w * x * y * L;
-				W.cow = U.cow + V.cow - x * y * z * L;
-				W.co = U.co + V.co + 2 * w * x * y * z * L;
+				w.cox2 = u.cox2 + v.cox2 + y * z * L;
+				w.coy2 = u.coy2 + v.coy2 + x * z * L;
+				w.coz2 = u.coz2 + v.coz2 + x * y * L;
+				w.co1 = u.co1 + v.co1 - 2 * xyzl;
+				w.co0 = u.co0 + v.co0 + (x + y + z + 3) * xyzl;
+
+				if constexpr (quadMode) {
+					QNode& W = qnodes[iNode];
+					QNode& U = qnodes[w.lc];
+					QNode& V = qnodes[w.rc];
+					W.w = U.w + V.w;
+					score_t wc = static_cast<score_t>(W.w);
+					W.coxy = U.coxy + V.coxy + wc * z * L;
+					W.coxz = U.coxz + V.coxz + wc * y * L;
+					W.coyz = U.coyz + V.coyz + wc * x * L;
+					W.cowx = U.cowx + V.cowx + y * z * L;
+					W.cowy = U.cowy + V.cowy + x * z * L;
+					W.cowz = U.cowz + V.cowz + x * y * L;
+					W.cox = U.cox + V.cox - wc * y * z * L;
+					W.coy = U.coy + V.coy - wc * x * z * L;
+					W.coz = U.coz + V.coz - wc * x * y * L;
+					W.cow = U.cow + V.cow - xyzl;
+					W.co = U.co + V.co + 2 * wc * xyzl;
+				}
 			}
-
-			update(w.parent, quadMode);
 		}
 	};
 
 	void recursiveUpdate(size_t iElement, index_t iNode) noexcept {
-		trees[iElement].update(iNode, quadMode);
-		typename Tree::Node& r = trees[iElement].nodes.back();
-		scores[iElement] = (r.x * (r.x - 1) * r.cox2 + r.y * (r.y - 1) * r.coy2 + r.z * (r.z - 1) * r.coz2 + (r.x + r.y + r.z) * r.co1 + r.co0) / 2;
+		Tree& tree = trees[iElement];
+		if ((quadMode || !tree.qnodes.empty()) && tree.qnodes.size() == tree.nodes.size()) tree.template update<true>(iNode);
+		else tree.template update<false>(iNode);
+		typename Tree::Node const& r = tree.nodes.back();
+		score_t rx = static_cast<score_t>(r.x);
+		score_t ry = static_cast<score_t>(r.y);
+		score_t rz = static_cast<score_t>(r.z);
+		scores[iElement] = (rx * (rx - 1) * r.cox2 + ry * (ry - 1) * r.coy2 + rz * (rz - 1) * r.coz2 + (rx + ry + rz) * r.co1 + r.co0) / 2;
 	}
 
 	vector<Tree> trees;
@@ -162,6 +169,7 @@ public:
 
 public:
 	Color(SharedConstData const& data) noexcept : scores(data.nElements()) {
+		trees.reserve(data.nElements());
 		for (auto const& element : data.elements) {
 			trees.emplace_back(element, data.nTaxa);
 		}
@@ -176,7 +184,10 @@ public:
 		if (iColor == 0) node.x++;
 		if (iColor == 1) node.y++;
 		if (iColor == 2) node.z++;
-		if (iColor == 3) tree.qnodes[iNode].w++;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w++;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
@@ -189,7 +200,10 @@ public:
 		if (iColor == 0) node.x--;
 		if (iColor == 1) node.y--;
 		if (iColor == 2) node.z--;
-		if (iColor == 3) tree.qnodes[iNode].w--;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w--;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
@@ -202,11 +216,17 @@ public:
 		if (iColor == 0) node.x--;
 		if (iColor == 1) node.y--;
 		if (iColor == 2) node.z--;
-		if (iColor == 3) tree.qnodes[iNode].w--;
+		if (iColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w--;
+		}
 		if (jColor == 0) node.x++;
 		if (jColor == 1) node.y++;
 		if (jColor == 2) node.z++;
-		if (jColor == 3) tree.qnodes[iNode].w++;
+		if (jColor == 3) {
+			if (tree.qnodes.empty()) tree.qnodes.resize(tree.nodes.size());
+			tree.qnodes[iNode].w++;
+		}
 		recursiveUpdate(iElement, node.parent);
 	}
 
@@ -214,14 +234,27 @@ public:
 
 		
 	array<score_t, 3> elementQuadripartitionScores(size_t iElement) const noexcept {
+		if (trees[iElement].qnodes.empty()) return { ZERO, ZERO, ZERO };
 		typename Tree::Node const& r = trees[iElement].nodes.back();
 		typename Tree::QNode const& R = trees[iElement].qnodes.back();
-		index_t x = r.x, y = r.y, z = r.z, w = R.w;
+		score_t x = static_cast<score_t>(r.x);
+		score_t y = static_cast<score_t>(r.y);
+		score_t z = static_cast<score_t>(r.z);
+		score_t w = static_cast<score_t>(R.w);
 		score_t shared = w * R.cow + x * R.cox + y * R.coy + z * R.coz + R.co;
 		return { R.coxy * x * y + R.cowz * w * z + shared, R.coxz * x * z + R.cowy * w * y + shared, R.cowx * w * x + R.coyz * y * z + shared };
 	}
 
-	void setQuadripartitionMode(bool mode) noexcept { quadMode = mode; }
+	void setQuadripartitionMode(bool mode) noexcept {
+		if (quadMode == mode) return;
+		quadMode = mode;
+		if (mode) {
+			for (Tree& tree : trees) tree.qnodes.assign(tree.nodes.size(), typename Tree::QNode{});
+		}
+		else {
+			for (Tree& tree : trees) vector<typename Tree::QNode>().swap(tree.qnodes);
+		}
+	}
 		
 };
 
@@ -370,9 +403,11 @@ namespace DriverHelper {
 			exit(-1);
 		}
 		data.nTaxa = common::taxonName2ID.nTaxa();
+		data.elements.reserve(trees.size());
 		for (auto& tree : trees) {
 			data.elements.emplace_back();
 			data.elements.back().root.reset(tree->convert<typename DataClass::ParentClass>(multiplier));
+			tree.reset();
 		}
 		return data;
 	}

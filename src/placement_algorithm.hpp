@@ -36,7 +36,8 @@ template<stepwise_colorable::STEPWISE_COLORABLE SC> struct StepwiseColorPlacemen
 ChangeLog logStepwiseColorPlacement("StepwiseColorPlacement",
 	"2026-02-02", "Chao Zhang", "Refactoring for conciseness", "patch",
 	"2026-02-26", "Chao Zhang", "Supporting elementClearAndSetTaxonColor", "patch",
-	"2026-12-30", "Chao Zhang", "Batch backbone placements in optimalPlacements", "patch");
+	"2026-12-30", "Chao Zhang", "Batch backbone placements in optimalPlacements", "patch",
+	"2026-12-31", "Chao Zhang", "Move leaf vector into color instruction captures", "patch");
 
 template<STEPWISE_COLOR_PLACEMENT_ATTRIBUTES Attributes> class StepwiseColorPlacement : public common::LogInfo {
 public:
@@ -62,23 +63,23 @@ private:
 	std::queue<score_t> results;
 	std::unordered_map<Tree::Node*, size_t> leafId;
 	
-	void setColor(vector<size_t> const &leaves, size_t iColor) noexcept{
+	void setColor(vector<size_t> leaves, size_t iColor) noexcept{
 		Color &localStepwiseColor = stepwiseColor;
-		instr.mapFuncs.emplace_back([leaves, iColor, &localStepwiseColor](size_t iElement) noexcept{
+		instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, &localStepwiseColor](size_t iElement) noexcept{
 			for (size_t iTaxon: leaves) localStepwiseColor.elementSetTaxonColor(iElement, iTaxon, iColor);
 		});
 	}
 	
-	void clearColor(vector<size_t> const &leaves, size_t iColor) noexcept{
+	void clearColor(vector<size_t> leaves, size_t iColor) noexcept{
 		Color &localStepwiseColor = stepwiseColor;
-		instr.mapFuncs.emplace_back([leaves, iColor, &localStepwiseColor](size_t iElement) noexcept{
+		instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, &localStepwiseColor](size_t iElement) noexcept{
 			for (size_t iTaxon: leaves) localStepwiseColor.elementClearTaxonColor(iElement, iTaxon, iColor);
 		});
 	}
 	
-	void clearSetColor(vector<size_t> const &leaves, size_t iColor, size_t jColor) noexcept{
+	void clearSetColor(vector<size_t> leaves, size_t iColor, size_t jColor) noexcept{
 		Color &localStepwiseColor = stepwiseColor;
-		instr.mapFuncs.emplace_back([leaves, iColor, jColor, &localStepwiseColor](size_t iElement) noexcept {
+		instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, jColor, &localStepwiseColor](size_t iElement) noexcept {
 			for (size_t iTaxon : leaves) {
 				if constexpr (stepwise_colorable::ELEMENT_CLEAR_AND_SET_TAXON_COLOR<Color>) {
 					localStepwiseColor.elementClearAndSetTaxonColor(iElement, iTaxon, iColor, jColor);

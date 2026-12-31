@@ -31,7 +31,8 @@ namespace spr44_algorithm {
 		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch",
 		"2026-12-29", "Chao Zhang", "Cache bootstrap value pointers in SPR44 support", "patch",
 		"2026-12-30", "Chao Zhang", "Guard optimalSpr44 against trees with at most one leaf", "patch",
-		"2026-12-31", "Chao Zhang", "Replace spr_prune node attributes with prunedNode pointer", "patch");
+		"2026-12-31", "Chao Zhang", "Replace spr_prune node attributes with prunedNode pointer", "patch",
+		"2026-12-31", "Chao Zhang", "Move leaf vector into color instruction captures", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -133,23 +134,23 @@ namespace spr44_algorithm {
 		vector<char> sprEnd, sprNum;
 		vector<unsigned long long> markedBits; // allNodes.size() * wordsPerNode
 
-		void setColor(vector<size_t> const& leaves, size_t iColor) noexcept {
+		void setColor(vector<size_t> leaves, size_t iColor) noexcept {
 			Color& localStepwiseColor = stepwiseColor;
-			instr.mapFuncs.emplace_back([leaves, iColor, &localStepwiseColor](size_t iElement) noexcept {
+			instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, &localStepwiseColor](size_t iElement) noexcept {
 				for (size_t iTaxon : leaves) localStepwiseColor.elementSetTaxonColor(iElement, iTaxon, iColor);
 				});
 		}
 
-		void clearColor(vector<size_t> const& leaves, size_t iColor) noexcept {
+		void clearColor(vector<size_t> leaves, size_t iColor) noexcept {
 			Color& localStepwiseColor = stepwiseColor;
-			instr.mapFuncs.emplace_back([leaves, iColor, &localStepwiseColor](size_t iElement) noexcept {
+			instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, &localStepwiseColor](size_t iElement) noexcept {
 				for (size_t iTaxon : leaves) localStepwiseColor.elementClearTaxonColor(iElement, iTaxon, iColor);
 				});
 		}
 
-		void clearSetColor(vector<size_t> const& leaves, size_t iColor, size_t jColor) noexcept {
+		void clearSetColor(vector<size_t> leaves, size_t iColor, size_t jColor) noexcept {
 			Color& localStepwiseColor = stepwiseColor;
-			instr.mapFuncs.emplace_back([leaves, iColor, jColor, &localStepwiseColor](size_t iElement) noexcept {
+			instr.mapFuncs.emplace_back([leaves = std::move(leaves), iColor, jColor, &localStepwiseColor](size_t iElement) noexcept {
 				for (size_t iTaxon : leaves) {
 					if constexpr (stepwise_colorable::ELEMENT_CLEAR_AND_SET_TAXON_COLOR<Color>) {
 						localStepwiseColor.elementClearAndSetTaxonColor(iElement, iTaxon, iColor, jColor);
