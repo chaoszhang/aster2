@@ -30,7 +30,8 @@ namespace spr44_algorithm {
 		"2026-12-29", "Chao Zhang", "Clear RMQ tables and remove unreachable regraft recursion", "patch",
 		"2026-12-29", "Chao Zhang", "Batch cached SPR44 scoring instructions", "patch",
 		"2026-12-29", "Chao Zhang", "Cache bootstrap value pointers in SPR44 support", "patch",
-		"2026-12-30", "Chao Zhang", "Guard optimalSpr44 against trees with at most one leaf", "patch");
+		"2026-12-30", "Chao Zhang", "Guard optimalSpr44 against trees with at most one leaf", "patch",
+		"2026-12-31", "Chao Zhang", "Replace spr_prune node attributes with prunedNode pointer", "patch");
 
 	template<class T> concept QUADRIPARTITION_SCORE_ALGORITHM = requires(T t, typename T::Color & color, typename T::ThreadPool & threadPool, common::AnnotatedBinaryTree & tree, std::size_t index, typename T::score_t score, void annotator(common::AnnotatedBinaryTree::Node*, typename T::score_t, typename T::score_t, typename T::score_t), int verbose) {
 		requires std::derived_from<T, common::LogInfo>;
@@ -129,7 +130,7 @@ namespace spr44_algorithm {
 		size_t wordsPerNode = 0;
 		vector<Tree::Node*> allNodes;
 		std::unordered_map<Tree::Node*, size_t> nodeDenseId;
-		vector<char> sprPrune, sprEnd, sprNum;
+		vector<char> sprEnd, sprNum;
 		vector<unsigned long long> markedBits; // allNodes.size() * wordsPerNode
 
 		void setColor(vector<size_t> const& leaves, size_t iColor) noexcept {
@@ -176,7 +177,7 @@ namespace spr44_algorithm {
 		}
 
 		void leaves(Tree::Node* node, vector<size_t>& leafVec) noexcept {
-			if (node->get<bool>("spr_prune")) return;
+			if (node == prunedNode) return;
 			if (node->isLeaf()) leafVec.push_back(leafId.at(node));
 			else {
 				leaves(node->leftChild(), leafVec);
@@ -198,7 +199,7 @@ namespace spr44_algorithm {
 		}
 
 		void colorSubtreeSet(Tree::Node* node) noexcept {
-			if (node->get<bool>("spr_prune")) return;
+			if (node == prunedNode) return;
 			if (node->isLeaf()) {
 				clearSetColor(leaves(node), 0, 2);
 				return;
@@ -216,7 +217,7 @@ namespace spr44_algorithm {
 		}
 
 		template<bool SPR44> void colorSubtreeGet(Tree::Node* node, void annotator(Tree::Node*, score_t, score_t, score_t)) noexcept {
-			if (node->get<bool>("spr_prune") || node->isLeaf()) return;
+			if (node == prunedNode || node->isLeaf()) return;
 
 			colorSubtreeGet<SPR44>(node->rightChild(), annotator);
 			colorSubtreeGet<SPR44>(node->leftChild(), annotator);
@@ -264,7 +265,7 @@ namespace spr44_algorithm {
 			if (node->isRoot()) {
 				node->set(key2, make_pair(Color::ZERO, node));
 				ans.push_back(node->get<pair<typename Color::score_t, Tree::Node*>>(key2));
-				if (!node->isLeaf() && !node->get<bool>("spr_prune")) {
+				if (!node->isLeaf() && node != prunedNode) {
 					optimalPlacementSubtree(node->leftChild(), 1);
 					optimalPlacementSubtree(node->rightChild(), 0);
 				}
@@ -284,7 +285,7 @@ namespace spr44_algorithm {
 				ans.push_back(ans_pair);
 			}
 
-			if (!node->isLeaf() && !node->get<bool>("spr_prune")) {
+			if (!node->isLeaf() && node != prunedNode) {
 				optimalPlacementSubtree(node->leftChild(), 1);
 				optimalPlacementSubtree(node->rightChild(), 0);
 			}
@@ -304,7 +305,7 @@ namespace spr44_algorithm {
 				score_t standard_ans = 0;
 				for (int i = 0; i < ans.size(); i++) {
 					Tree::Node* node_i = ans[i].second;
-					if (node_i->get<bool>("spr_prune")) {
+					if (node_i == prunedNode) {
 						standard_ans = ans[i].first;
 						break;
 					}
@@ -401,32 +402,27 @@ namespace spr44_algorithm {
 		}
 
 	protected:
-		void setPrune(Tree::Node* node) {
-			node->set("spr_prune", false);
-			if (node->isLeaf()) return;
-			setPrune(node->leftChild());
-			setPrune(node->rightChild());
-			return;
-		}
+		Tree::Node* prunedNode = nullptr;
 
 		vector<tuple<score_t, Tree::Node*, Tree::Node*, bool>> final_ans;
 		template<bool SPR44> vector<tuple<score_t, Tree::Node*, Tree::Node*, bool>> regraft(Tree& tree, Tree::Node* tree_change, void annotator(Tree::Node*, score_t, score_t, score_t)) {
-			setPrune(tree.root());
-			tree_change->set("spr_prune", true);
+			Tree::Node* prevPruned = prunedNode;
+			prunedNode = tree_change;
 
 			tuple<score_t, Tree::Node*> ans1 = optimalPlacement<SPR44>(tree, tree_change, annotator);
 
 			if constexpr (SPR44) {
 				Tree::Node* regraft_site = get<1>(ans1);
 				bool flagprune = 0;
-				if (!(regraft_site->get<bool>("spr_prune"))) {
+				if (regraft_site != prunedNode) {
 					if (regraft_site->isLeaf()) {
 						flagprune = true;
 					}
-					else if (!(regraft_site->leftChild()->get<bool>("spr_prune") || regraft_site->rightChild()->get<bool>("spr_prune"))) {
+					else if (regraft_site->leftChild() != prunedNode && regraft_site->rightChild() != prunedNode) {
 						flagprune = true;
 					}
 				}
+				prunedNode = prevPruned;
 				final_ans.push_back(make_tuple(get<0>(ans1), get<1>(ans1), tree_change, flagprune));
 
 				if (!tree_change->isLeaf()) {
@@ -435,6 +431,7 @@ namespace spr44_algorithm {
 				}
 				return final_ans;
 			}
+			prunedNode = prevPruned;
 			return {};
 		}
 
@@ -447,7 +444,6 @@ namespace spr44_algorithm {
 			nBootstraps = nBootstrap;
 			wordsPerNode = (nBootstraps + 63) / 64;
 			size_t const n = allNodes.size();
-			sprPrune.assign(n, 0);
 			sprEnd.assign(n, 0);
 			sprNum.assign(n, 0);
 			markedBits.assign(n * wordsPerNode, 0ULL);
@@ -460,13 +456,6 @@ namespace spr44_algorithm {
 			}
 			replicateValues.assign(n, std::array<typename Color::score_t, 3>{ Color::ZERO, Color::ZERO, Color::ZERO });
 			RMQ();
-		}
-
-		void syncPruneDense(Tree::Node* node) {
-			sprPrune[nodeDenseId[node]] = node->get<bool>("spr_prune") ? 1 : 0;
-			if (node->isLeaf()) return;
-			syncPruneDense(node->leftChild());
-			syncPruneDense(node->rightChild());
 		}
 
 		static bool isTrivialSplit(Tree::Node* node) noexcept {
@@ -504,7 +493,7 @@ namespace spr44_algorithm {
 			typename Color::score_t dp = Color::ZERO;
 			if (!node->isRoot()) dp = parentScore - parentVals[2] + parentVals[(flag == 1) ? 0 : 1];
 			ans_root.push_back({ dp, node });
-			if (!node->isLeaf() && !sprPrune[nodeDenseId[node]]) {
+			if (!node->isLeaf() && node != prunedNode) {
 				array<typename Color::score_t, 3> const& myVals = replicateValues[nodeDenseId[node]];
 				collectPlaceans(node->leftChild(), dp, myVals, 1, iBootstrap);
 				collectPlaceans(node->rightChild(), dp, myVals, 0, iBootstrap);
@@ -535,10 +524,10 @@ namespace spr44_algorithm {
 			collectPlaceans(tree.root(), Color::ZERO, zero, -1, iBootstrap);
 			typename Color::score_t standard = Color::ZERO;
 			for (auto const& [s, nd] : ans_root) {
-				if (sprPrune[nodeDenseId[nd]]) { standard = s; break; }
+				if (nd == prunedNode) { standard = s; break; }
 			}
 			for (auto const& [s, nd] : ans_root) {
-				if (sprPrune[nodeDenseId[nd]]) continue;
+				if (nd == prunedNode) continue;
 				if (isNoopUnrootedRegraft(tree.root(), treeSlice, nd)) continue;
 				if (s >= standard + Color::EPSILON) {
 					Tree::Node* const lca = getlca(treeSlice, nd);
@@ -556,9 +545,8 @@ namespace spr44_algorithm {
 		}
 
 		void annotateCuts(Tree::Node* treeSlice, void annotator(Tree::Node*, score_t, score_t, score_t)) {
-			setPrune(tree.root());
-			treeSlice->set("spr_prune", true);
-			syncPruneDense(tree.root());
+			Tree::Node* prevPruned = prunedNode;
+			prunedNode = treeSlice;
 			{
 				vector<Tree::Node*> sliceLeaves;
 				treeSlice->subtreeLeaves(sliceLeaves);
@@ -567,7 +555,7 @@ namespace spr44_algorithm {
 			for (size_t iBootstrap = 0; iBootstrap < nBootstraps; ++iBootstrap) {
 				markCutForBootstrap(treeSlice, iBootstrap);
 			}
-			treeSlice->set("spr_prune", false);
+			prunedNode = prevPruned;
 			if (!treeSlice->isLeaf()) {
 				annotateCuts(treeSlice->leftChild(), annotator);
 				annotateCuts(treeSlice->rightChild(), annotator);
