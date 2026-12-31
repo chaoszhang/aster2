@@ -5,54 +5,53 @@
 using namespace std::string_literals;
 using namespace std;
 
-using Caster = caster::Color<caster::StepwiseColorDefaultAttributes<unsigned short, unsigned short> >;
-
-void run(Caster::SharedConstData &data) {
+template<typename SharedData>
+void run(SharedData const& data) {
+	using Caster = typename SharedData::ParentClass;
 	Caster caster(data);
 	size_t n = common::taxonName2ID.nTaxa();
 	size_t k = data.nElements();
 	vector<vector<vector<double> > > scores(n, vector<vector<double> >(n, vector<double>(k, 0.0)));
 	
-	for (int i = 0; i < n; ++i) {
-		for (int x = 0; x < k; ++x) {
+	for (size_t i = 0; i < n; ++i) {
+		for (size_t x = 0; x < k; ++x) {
 			caster.elementSetTaxonColor(x, i, 0);
 			caster.elementSetTaxonColor(x, i, 3);
 		}
 	}
 
-	for (int i = 0; i < n; ++i) {
-		for (int x = 0; x < k; ++x) {
+	for (size_t i = 0; i < n; ++i) {
+		for (size_t x = 0; x < k; ++x) {
 			caster.elementClearTaxonColor(x, i, 0);
 			caster.elementClearTaxonColor(x, i, 3);
 			caster.elementSetTaxonColor(x, i, 1);
 		}
 
-		for (int j = 0; j < i; ++j) {
-			for (int x = 0; x < k; ++x) {
+		for (size_t j = 0; j < i; ++j) {
+			for (size_t x = 0; x < k; ++x) {
 				caster.elementClearTaxonColor(x, j, 0);
 				caster.elementClearTaxonColor(x, j, 3);
 				caster.elementSetTaxonColor(x, j, 2);
 				scores[i][j][x] = scores[j][i][x] = caster.elementQuadripartitionScores(x)[0];
-				array<double, 3> s = caster.elementQuadripartitionScores(x);
 				caster.elementClearTaxonColor(x, j, 2);
 				caster.elementSetTaxonColor(x, j, 0);
 				caster.elementSetTaxonColor(x, j, 3);
 			}
 		}
 
-		for (int x = 0; x < k; ++x) {
+		for (size_t x = 0; x < k; ++x) {
 			caster.elementSetTaxonColor(x, i, 0);
 			caster.elementSetTaxonColor(x, i, 3);
 			caster.elementClearTaxonColor(x, i, 1);
 		}
 	}
 
-	for (int x = 0; x < k; ++x) {
+	for (size_t x = 0; x < k; ++x) {
 		if (x > 0) cout << endl;
 		cout << n << endl;
-		for (int i = 0; i < n; ++i) {
+		for (size_t i = 0; i < n; ++i) {
 			cout << common::taxonName2ID[i];
-			for (int j = 0; j < n; ++j) {
+			for (size_t j = 0; j < n; ++j) {
 				cout << "\t" << scores[i][j][x];
 			}
 			cout << endl;
@@ -85,11 +84,10 @@ int main(int argc, char* argv[]) {
 	common::LogInfo::setVerbose(ARG.has("no-log") ? nullptr : new std::ofstream(ARG.get<string>("log")), ARG.get<size_t>("log-verbose"), ARG.get<size_t>("verbose"));
 	ARG.print();
 
-	if (ARG.has("root")) common::taxonName2ID[ARG.get<string>("root")];
 	ARG.log() << "Parsing input file(s)..." << endl;
-	Caster::SharedConstData data = caster::DriverHelper::read<Caster::SharedConstData>();
+	auto data = Driver::getStepwiseColorSharedConstData();
 	ARG.log() << "Start running ..." << endl;
-	run(data);
+	std::visit([](auto const& d) { run(d); }, data);
 
 	return 0;
 }

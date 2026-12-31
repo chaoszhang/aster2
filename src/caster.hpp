@@ -41,7 +41,9 @@ template<typename cnt_taxon_type = unsigned char, typename cnt_type = unsigned s
 ChangeLog logColor("Color",
 	"2026-02-02", "Chao Zhang", "Supporting quadripartiton", "minor",
 	"2026-12-29", "Chao Zhang", "Hoist F84 weights and select counter type from a single alignment scan", "patch",
-	"2026-12-29", "Chao Zhang", "Pack bool taxon counts 4 bits per array in VecArr4", "patch");
+	"2026-12-29", "Chao Zhang", "Pack bool taxon counts 4 bits per array in VecArr4", "patch",
+	"2026-12-30", "Chao Zhang", "Add nibbleAt fast path for bool taxon counts", "patch",
+	"2026-12-30", "Chao Zhang", "Use auto-selected counter type in caster-dist", "patch");
 namespace detail {
 
 template<typename T>
@@ -116,6 +118,7 @@ public:
 
 	Arr4 operator[](size_t i) noexcept { return Arr4(bytes[i >> 1], (i & 1u) ? 4u : 0u); }
 	ConstArr4 operator[](size_t i) const noexcept { return ConstArr4(bytes[i >> 1], (i & 1u) ? 4u : 0u); }
+	unsigned char nibbleAt(size_t i) const noexcept { return nibble(bytes[i >> 1], (i & 1u) ? 4u : 0u); }
 };
 
 } // namespace detail
@@ -160,13 +163,37 @@ private:
 	template<bool isSet> inline void elementSetOrClearTaxonColor(size_t iElement, size_t iTaxon, size_t iColor) noexcept{
 		typename SharedConstData::Element const& element = sharedConstData.elements[iElement];
 		if (!element.hasTaxon(iTaxon)) return;
-		index_t iRow = element.taxon2row[iTaxon];
-		for (index_t iPos : iota((index_t)0, element.nPos)){
-			for (index_t iNucleotide : iota((index_t)0, (index_t)4)) {
-				cnt_t& colorCnt = colorCnts[element.iGenomePosBegin + iPos][iColor][iNucleotide];
-				cnt_t cnt = element.cnts[iRow][iPos][iNucleotide];
-				if constexpr (isSet) colorCnt += cnt;
-				else colorCnt -= cnt;
+		index_t const iRow = element.taxon2row[iTaxon];
+		index_t const iPosBegin = element.iGenomePosBegin;
+		if constexpr (std::same_as<cnt_taxon_t, bool>) {
+			auto const& row = element.cnts[iRow];
+			for (index_t iPos : iota((index_t)0, element.nPos)) {
+				unsigned char const nib = row.nibbleAt(iPos);
+				if (!nib) continue;
+				auto& colorArr = colorCnts[iPosBegin + iPos][iColor];
+				if ((nib & (nib - 1u)) == 0u) {
+					size_t const nuc = (nib == 1u) ? 0u : (nib == 2u) ? 1u : (nib == 4u) ? 2u : 3u;
+					if constexpr (isSet) colorArr[nuc] += 1;
+					else colorArr[nuc] -= 1;
+				}
+				else {
+					for (unsigned nuc = 0; nuc < 4u; ++nuc) {
+						if (nib & (1u << nuc)) {
+							if constexpr (isSet) colorArr[nuc] += 1;
+							else colorArr[nuc] -= 1;
+						}
+					}
+				}
+			}
+		}
+		else {
+			for (index_t iPos : iota((index_t)0, element.nPos)){
+				for (index_t iNucleotide : iota((index_t)0, (index_t)4)) {
+					cnt_t& colorCnt = colorCnts[iPosBegin + iPos][iColor][iNucleotide];
+					cnt_t cnt = element.cnts[iRow][iPos][iNucleotide];
+					if constexpr (isSet) colorCnt += cnt;
+					else colorCnt -= cnt;
+				}
 			}
 		}
 	}
