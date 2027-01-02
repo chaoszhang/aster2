@@ -125,14 +125,16 @@ private:
 				cnt_taxon_t cnt = element.cnts[iRow][iPos][iNuc];
 				if (cnt == 0) continue;
 				cnt_t dw = (cnt_t)cnt * w;
+				// Unordered pairs of distinct copies within this taxon row.
+				cnt_t const selfPair = (cnt_t)cnt * (cnt - 1) * 0.5 * w * w;
 				if constexpr (isSet) {
 					// WTRIAL: add — order: pairWeight first (uses old colorWeight), then colorWeight
-					colorPairWeight[gPos][iColor][iNuc] += colorWeight[gPos][iColor][iNuc] * dw;
+					colorPairWeight[gPos][iColor][iNuc] += colorWeight[gPos][iColor][iNuc] * dw + selfPair;
 					colorWeight[gPos][iColor][iNuc] += dw;
 				} else {
 					// WTRIAL: remove — order: colorWeight first, then pairWeight (uses new colorWeight)
 					colorWeight[gPos][iColor][iNuc] -= dw;
-					colorPairWeight[gPos][iColor][iNuc] -= colorWeight[gPos][iColor][iNuc] * dw;
+					colorPairWeight[gPos][iColor][iNuc] -= colorWeight[gPos][iColor][iNuc] * dw + selfPair;
 				}
 			}
 		}
@@ -480,6 +482,7 @@ template<typename DataClass> DataClass read() {
 			sharedConstData.nGenomePos += element.nPos;
 		}
 
+		vector<size_t> rowSeqCount(taxon2row.size(), 0);
 		while (AP2.nextSeq()) {
 			size_t iTaxon = common::taxonName2ID[AP2.getName()];
 			size_t iRow = taxon2row[iTaxon];
@@ -489,15 +492,21 @@ template<typename DataClass> DataClass read() {
 			//   default: one weight per chunk (local alignment quality)
 			//   --alignment-weight: one weight for the whole alignment, shared by all chunks
 			if (iTaxon != fileRefTaxonId && !refSeq.empty()) {
+				// Average per-sequence weights separately for each chunk.
+				size_t const k = ++rowSeqCount[iRow];
+				auto addWeight = [&](size_t iChunk, double w) {
+					cnt_t& sw = sharedConstData.elements[iElementBegin + iChunk].speciesWeights[iRow];
+					sw = (k == 1) ? (cnt_t)w : (sw * (k - 1) + w) / k;
+				};
 				if (alignmentWeight) {
 					double const w = sequenceSimilarityWeight(refSeq, seq, 0, nSites);
 					for (size_t iChunk : iota((size_t) 0, nChunk))
-						sharedConstData.elements[iElementBegin + iChunk].speciesWeights[iRow] = (cnt_t) w;
+						addWeight(iChunk, w);
 				} else {
 					for (size_t iChunk : iota((size_t) 0, nChunk)) {
 						size_t s = iChunk * nSites / nChunk, t = (iChunk + 1) * nSites / nChunk;
 						double const w = sequenceSimilarityWeight(refSeq, seq, s, t);
-						sharedConstData.elements[iElementBegin + iChunk].speciesWeights[iRow] = (cnt_t) w;
+						addWeight(iChunk, w);
 					}
 				}
 			}
